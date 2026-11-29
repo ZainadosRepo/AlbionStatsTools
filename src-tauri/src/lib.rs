@@ -8,6 +8,8 @@ use albion_core::engine::{AnalyzerEngine, AppSnapshot, ArchivedSession, MeterSna
 use capture::{now_unix_ms, start_background_capture, CaptureStatus};
 use core::sync::atomic::{AtomicU64, Ordering};
 use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, WindowEvent};
 
@@ -19,6 +21,8 @@ struct AppState {
     engine: Arc<Mutex<AnalyzerEngine>>,
     capture_status: Arc<Mutex<CaptureStatus>>,
     last_history_flush_ms: AtomicU64,
+    /// Last failed write per data set, cleared by the next successful one.
+    storage_errors: Mutex<BTreeMap<&'static str, String>>,
 }
 
 #[derive(Serialize)]
@@ -26,6 +30,8 @@ struct AppState {
 struct FullStatusResponse {
     snapshot: AppSnapshot,
     capture: CaptureStatus,
+    #[serde(rename = "storageError")]
+    storage_error: Option<String>,
 }
 
 #[tauri::command]
@@ -38,19 +44,23 @@ fn get_state(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatus
             .lock()
             .map_err(|_| "verrou moteur indisponible".to_string())?;
         let last_flush = state.last_history_flush_ms.load(Ordering::Relaxed);
-        if now.saturating_sub(last_flush) >= LIVE_HISTORY_FLUSH_INTERVAL_MS
-            && eng.take_dirty_history()
-        {
-            state.last_history_flush_ms.store(now, Ordering::Relaxed);
-            history_to_flush = serde_json::to_value(eng.export_history()).ok();
+        if now.saturating_sub(last_flush) >= LIVE_HISTORY_FLUSH_INTERVAL_MS {
+            // A failed write is retried even if nothing changed since.
+            let retry = state
+                .storage_errors
+                .lock()
+                .is_ok_and(|errors| errors.contains_key("historique"));
+            if eng.take_dirty_history() || retry {
+                state.last_history_flush_ms.store(now, Ordering::Relaxed);
+                history_to_flush = Some(eng.export_history());
+            }
         }
         eng.snapshot(now)
     };
 
-    if let Some(val) = history_to_flush {
-        if let Ok(path) = history_path(&app) {
-            let _ = settings::save(&path, &val);
-        }
+    if let Some(history) = history_to_flush {
+        let written = history_path(&app).and_then(|path| settings::save_data(&path, &history));
+        record_write(&app, "historique", written);
     }
 
     let capture = state
@@ -58,7 +68,17 @@ fn get_state(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatus
         .lock()
         .map_err(|_| "verrou capture indisponible".to_string())?
         .clone();
-    Ok(FullStatusResponse { snapshot, capture })
+    let storage_error = state.storage_errors.lock().ok().and_then(|errors| {
+        errors
+            .iter()
+            .next()
+            .map(|(what, error)| format!("{what} : {error}"))
+    });
+    Ok(FullStatusResponse {
+        snapshot,
+        capture,
+        storage_error,
+    })
 }
 
 #[tauri::command]
@@ -328,11 +348,9 @@ fn import_ao_bin_dumps(
     }
     let _ = eng.catalog.load_compact_recipes_json(RECIPES_JSON, false);
     eng.refresh_catalog_bindings();
-    if let Ok(path) = catalog_cache_path(&app) {
-        if let Ok(raw_val) = serde_json::to_value(eng.catalog.export_raw()) {
-            let _ = settings::save(&path, &raw_val);
-        }
-    }
+    let written = catalog_cache_path(&app)
+        .and_then(|path| settings::save_data(&path, &eng.catalog.export_raw()));
+    record_write(&app, "catalogue", written);
     Ok(added)
 }
 
@@ -361,9 +379,29 @@ fn catalog_cache_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 fn persist_history_best_effort(app: &AppHandle, eng: &AnalyzerEngine) {
-    if let Ok(path) = history_path(app) {
-        if let Ok(val) = serde_json::to_value(eng.export_history()) {
-            let _ = settings::save(&path, &val);
+    let written =
+        history_path(app).and_then(|path| settings::save_data(&path, &eng.export_history()));
+    record_write(app, "historique", written);
+}
+
+/// Keeps write failures where `get_state` can show them instead of dropping them.
+fn record_write(app: &AppHandle, what: &'static str, written: Result<(), String>) {
+    if let Err(e) = &written {
+        eprintln!("write failed ({what}): {e}");
+    }
+    if let Ok(mut errors) = app.state::<AppState>().storage_errors.lock() {
+        match written {
+            Ok(()) => errors.remove(what),
+            Err(e) => errors.insert(what, e),
+        };
+    }
+}
+
+fn restore_history_file(eng: &mut AnalyzerEngine, path: &Path) {
+    if let Ok(text) = std::fs::read_to_string(path) {
+        if let Ok(history) = serde_json::from_str(&text) {
+            eng.restore_history(history);
+            eng.refresh_catalog_bindings();
         }
     }
 }
@@ -396,6 +434,7 @@ pub fn run() {
             engine,
             capture_status,
             last_history_flush_ms: AtomicU64::new(now),
+            storage_errors: Mutex::default(),
         })
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
@@ -428,57 +467,12 @@ pub fn run() {
                     }
                 }
                 if let Ok(hist_path) = history_path(handle) {
-                    if let Ok(text) = std::fs::read_to_string(&hist_path) {
-                        if text.contains("Aurelia")
-                            || text.contains("Coffre des Brumes")
-                            || text.contains("MISTS_DUO_T8")
-                            || text.contains("Boss Brumes")
-                            || text.contains("Soirée Brumes")
-                            || text.contains("Chanvre fantôme")
-                            || text.contains("Minerai de météorite")
-                        {
-                            let _ = std::fs::remove_file(&hist_path);
-                            eng.clear_all_history(now);
-                            persist_history_best_effort(handle, &eng);
-                        } else if let Ok(hist) = serde_json::from_str(&text) {
-                            eng.restore_history(hist);
-                            eng.purge_mock_data();
-                            eng.refresh_catalog_bindings();
-                            if eng.take_dirty_history() {
-                                persist_history_best_effort(handle, &eng);
-                            }
-                        }
+                    restore_history_file(&mut eng, &hist_path);
+                    if eng.take_dirty_history() {
+                        persist_history_best_effort(handle, &eng);
                     }
                 }
                 eng.refresh_catalog_bindings();
-                if let Ok(set_path) = settings_path(handle) {
-                    if let Ok(text) = std::fs::read_to_string(&set_path) {
-                        if text.contains("T8_MAIN_NATURESTAFF_KEEPER@1")
-                            || text.contains("T7_2H_CLEAVER_HELL@1")
-                            || text.contains("T8_MAIN_HOLYSTAFF_AVALON@2")
-                            || text.contains("T8_2H_BOW_AVALON@2")
-                            || text.contains("T8_2H_INFERNOSTAFF_MORGANA@2")
-                            || text.contains("T8_BAG_INSIGHT")
-                        {
-                            if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&text) {
-                                if let Some(tracked) =
-                                    val.get_mut("trackedItems").and_then(|v| v.as_array_mut())
-                                {
-                                    tracked.retain(|item| {
-                                        let s = item.as_str().unwrap_or("");
-                                        s != "T8_MAIN_NATURESTAFF_KEEPER@1"
-                                            && s != "T7_2H_CLEAVER_HELL@1"
-                                            && s != "T8_MAIN_HOLYSTAFF_AVALON@2"
-                                            && s != "T8_2H_BOW_AVALON@2"
-                                            && s != "T8_2H_INFERNOSTAFF_MORGANA@2"
-                                            && s != "T8_BAG_INSIGHT"
-                                    });
-                                }
-                                let _ = settings::save(&set_path, &val);
-                            }
-                        }
-                    }
-                }
             }
             update::check_in_background(app.handle().clone());
             Ok(())
@@ -508,4 +502,44 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use albion_core::events::AlbionTelemetryEvent;
+
+    fn engine() -> AnalyzerEngine {
+        AnalyzerEngine::new(Catalog::from_json_str(CATALOG_JSON).unwrap(), 1_000)
+    }
+
+    #[test]
+    fn harvested_t8_fiber_survives_a_restart() {
+        let mut played = engine();
+        played.ingest_telemetry_event(
+            AlbionTelemetryEvent::HarvestFinished {
+                user_object_id: 7,
+                harvest_object_id: 9,
+                item_id: 4021,
+                standard_amount: 3,
+                collector_bonus_amount: 0,
+                premium_bonus_amount: 1,
+            },
+            1_100,
+        );
+        let history = played.export_history();
+        assert_eq!(history.gathering_log.len(), 1);
+        let path = std::env::temp_dir().join(format!(
+            "albion-stats-test-restart-{}.json",
+            std::process::id()
+        ));
+        settings::save_data(&path, &history).unwrap();
+
+        let mut restarted = engine();
+        restore_history_file(&mut restarted, &path);
+
+        assert_eq!(restarted.export_history(), history);
+        assert!(path.exists());
+        std::fs::remove_file(path).unwrap();
+    }
 }

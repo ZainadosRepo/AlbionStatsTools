@@ -35,3 +35,8 @@ test("normalizeSettings clamps autoRefreshMs, migrates compactMode, and strips l
   assert.equal(explicitCompact.compactMode, false);
   assert.deepEqual(explicitCompact.trackedItems, DEFAULT_SETTINGS.trackedItems);
 });
+
+test("normalizeSettings keeps every tracked item the player added", () => {
+  const trackedItems = ["T8_BAG_INSIGHT", "T8_2H_BOW_AVALON@2"];
+  assert.deepEqual(normalizeSettings({ trackedItems }).trackedItems, trackedItems);
+});

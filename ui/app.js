@@ -327,7 +327,7 @@ const persistSettings = async () => {
   try {
     await invokeCmd("save_settings", { settings });
   } catch (e) {
-    console.warn("save_settings:", e);
+    showToast(`Réglages non enregistrés : ${e}`);
   }
 };
 
@@ -2305,11 +2305,19 @@ const computeStateSignature = (res) => {
   ].join(":");
 };
 
+const renderStorageError = (error) => {
+  const banner = el("storage-banner");
+  if (!banner) return;
+  banner.hidden = !error;
+  banner.textContent = error ? `Enregistrement impossible (${error})` : "";
+};
+
 const refreshState = async (force = false) => {
   const res = await invokeCmd("get_state");
   if (!res) return;
   const sig = computeStateSignature(res);
   latestState = res;
+  renderStorageError(res.storageError);
   if (!force && sig === lastStateSignature) {
     return;
   }

@@ -31,6 +31,8 @@ Dernière version : **[Releases › Latest](https://github.com/ZainadosRepo/Albi
 
 Au lancement, l'appli regarde sur GitHub si une version plus récente est publiée et propose de l'installer : **Installer** la télécharge, vérifie sa signature et redémarre l'appli ; **Plus tard** la reproposera au prochain lancement. Hors ligne, rien ne s'affiche. Les profils, sessions archivées et réglages sont conservés.
 
+Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur le disque, l'appli l'affiche à l'écran (l'écriture de l'historique est retentée automatiquement).
+
 ---
 
 ## ✨ Fonctionnalités

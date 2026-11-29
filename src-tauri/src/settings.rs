@@ -1,4 +1,4 @@
-//! Atomic JSON settings persistence in the user's application config directory.
+//! Atomic JSON persistence in the user's application config directory.
 //! Writes to `.json.tmp` then renames, and moves corrupted files aside to `.json.bad`.
 
 use serde::Serialize;
@@ -7,7 +7,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
-const MAX_BYTES: usize = 1 << 20;
+/// Caps what the webview may write; our own history and catalog are not limited.
+const MAX_SETTINGS_BYTES: usize = 1 << 20;
 
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -53,14 +54,24 @@ pub fn save(path: &Path, settings: &Value) -> Result<(), String> {
         return Err("les réglages doivent être un objet JSON".into());
     }
     let text = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    if text.len() > MAX_BYTES {
+    if text.len() > MAX_SETTINGS_BYTES {
         return Err(format!("réglages trop volumineux ({} octets)", text.len()));
     }
+    write_atomic(path, text.as_bytes())
+}
+
+/// Compact, uncapped write for data the app produces itself.
+pub fn save_data<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
+    let bytes = serde_json::to_vec(data).map_err(|e| e.to_string())?;
+    write_atomic(path, &bytes)
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -103,6 +114,40 @@ mod tests {
             fs::read_to_string(path.with_extension("json.bad")).unwrap(),
             "{ invalid json"
         );
+    }
+
+    #[test]
+    fn saves_data_larger_than_the_settings_cap() {
+        let path = temp("large");
+        let data = json!({ "lootLog": vec!["x".repeat(1024); 2048] });
+        assert!(save(&path, &data).is_err());
+        save_data(&path, &data).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > MAX_SETTINGS_BYTES as u64);
+        assert_eq!(load(&path).unwrap().settings, data);
+    }
+
+    #[test]
+    fn round_trips_the_full_catalog() {
+        use albion_core::catalog::Catalog;
+        let path = temp("catalog");
+        let mut catalog = Catalog::from_json_str(crate::CATALOG_JSON).unwrap();
+        catalog
+            .load_compact_recipes_json(crate::RECIPES_JSON, false)
+            .unwrap();
+        save_data(&path, &catalog.export_raw()).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > MAX_SETTINGS_BYTES as u64);
+        let cached = Catalog::from_json_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(cached.item_count(), catalog.item_count());
+        assert_eq!(cached.spell_count(), catalog.spell_count());
+        assert_eq!(cached.recipe_count(), catalog.recipe_count());
+        assert_eq!(cached.cluster_count(), catalog.cluster_count());
+    }
+
+    #[test]
+    fn reports_a_write_that_cannot_happen() {
+        let blocker = temp("blocked");
+        save_data(&blocker, &json!({})).unwrap();
+        assert!(save_data(&blocker.join("history.json"), &json!({})).is_err());
     }
 
     #[test]
