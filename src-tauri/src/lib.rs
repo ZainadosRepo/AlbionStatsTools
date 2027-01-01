@@ -4,11 +4,14 @@ mod update;
 
 use albion_core::catalog::{Catalog, CraftingRecipe, ItemEntry};
 use albion_core::crafting::{simulate_crafting, CraftingSimulationInput, CraftingSimulationResult};
-use albion_core::engine::{AnalyzerEngine, AppSnapshot, ArchivedSession, MeterSnapshot};
+use albion_core::engine::{
+    AnalyzerEngine, AppSnapshot, ArchivedSession, MeterSnapshot, PersistedHistory,
+};
 use capture::{now_unix_ms, start_background_capture, CaptureStatus};
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use serde::Serialize;
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager, WindowEvent};
@@ -21,6 +24,10 @@ struct AppState {
     engine: Arc<Mutex<AnalyzerEngine>>,
     capture_status: Arc<Mutex<CaptureStatus>>,
     last_history_flush_ms: AtomicU64,
+    /// Set when the saved history is still on disk but could not be read: writing would erase it.
+    history_locked: AtomicBool,
+    /// Files that could not be read at startup.
+    load_warnings: Mutex<Vec<String>>,
     /// Last failed write per data set, cleared by the next successful one.
     storage_errors: Mutex<BTreeMap<&'static str, String>>,
 }
@@ -32,6 +39,7 @@ struct FullStatusResponse {
     capture: CaptureStatus,
     #[serde(rename = "storageError")]
     storage_error: Option<String>,
+    load_warnings: Vec<String>,
 }
 
 #[tauri::command]
@@ -59,8 +67,7 @@ fn get_state(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatus
     };
 
     if let Some(history) = history_to_flush {
-        let written = history_path(&app).and_then(|path| settings::save_data(&path, &history));
-        record_write(&app, "historique", written);
+        persist_history(&app, &history);
     }
 
     let capture = state
@@ -74,10 +81,16 @@ fn get_state(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatus
             .next()
             .map(|(what, error)| format!("{what} : {error}"))
     });
+    let load_warnings = state
+        .load_warnings
+        .lock()
+        .map_err(|_| "verrou avertissements indisponible".to_string())?
+        .clone();
     Ok(FullStatusResponse {
         snapshot,
         capture,
         storage_error,
+        load_warnings,
     })
 }
 
@@ -379,9 +392,27 @@ fn catalog_cache_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 }
 
 fn persist_history_best_effort(app: &AppHandle, eng: &AnalyzerEngine) {
-    let written =
-        history_path(app).and_then(|path| settings::save_data(&path, &eng.export_history()));
+    persist_history(app, &eng.export_history());
+}
+
+/// The only place that writes the history, so a file we could not read is never overwritten.
+fn persist_history(app: &AppHandle, history: &PersistedHistory) {
+    if app
+        .state::<AppState>()
+        .history_locked
+        .load(Ordering::Relaxed)
+    {
+        return;
+    }
+    let written = history_path(app).and_then(|path| settings::save_data(&path, history));
     record_write(app, "historique", written);
+}
+
+fn add_load_warning(app: &AppHandle, warning: String) {
+    eprintln!("{warning}");
+    if let Ok(mut warnings) = app.state::<AppState>().load_warnings.lock() {
+        warnings.push(warning);
+    }
 }
 
 /// Keeps write failures where `get_state` can show them instead of dropping them.
@@ -397,12 +428,19 @@ fn record_write(app: &AppHandle, what: &'static str, written: Result<(), String>
     }
 }
 
-fn restore_history_file(eng: &mut AnalyzerEngine, path: &Path) {
-    if let Ok(text) = std::fs::read_to_string(path) {
-        if let Ok(history) = serde_json::from_str(&text) {
-            eng.restore_history(history);
-            eng.refresh_catalog_bindings();
-        }
+fn restore_history_file(eng: &mut AnalyzerEngine, path: &Path) -> Result<(), settings::Unreadable> {
+    if let Some(history) = settings::load_data(path)? {
+        eng.restore_history(history);
+        eng.refresh_catalog_bindings();
+    }
+    Ok(())
+}
+
+fn read_cached_catalog(path: &Path) -> Result<Option<Catalog>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Catalog::from_json_str(&text).map(Some),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
     }
 }
 
@@ -434,6 +472,8 @@ pub fn run() {
             engine,
             capture_status,
             last_history_flush_ms: AtomicU64::new(now),
+            history_locked: AtomicBool::new(false),
+            load_warnings: Mutex::default(),
             storage_errors: Mutex::default(),
         })
         .on_window_event(|window, event| match event {
@@ -452,8 +492,9 @@ pub fn run() {
             // Restore cached catalog and persisted session history if present
             if let Ok(mut eng) = app.state::<AppState>().engine.lock() {
                 if let Ok(cat_path) = catalog_cache_path(handle) {
-                    if let Ok(text) = std::fs::read_to_string(&cat_path) {
-                        if let Ok(mut cached_cat) = Catalog::from_json_str(&text) {
+                    match read_cached_catalog(&cat_path) {
+                        Ok(None) => {}
+                        Ok(Some(mut cached_cat)) => {
                             let _ = cached_cat.load_compact_recipes_json(RECIPES_JSON, false);
                             cached_cat.merge_missing_defaults(&eng.catalog);
                             if cached_cat.item_count() >= eng.catalog.item_count()
@@ -464,10 +505,31 @@ pub fn run() {
                                 eng.catalog = cached_cat;
                             }
                         }
+                        Err(e) => add_load_warning(
+                            handle,
+                            format!("Catalogue en cache illisible ({e}) : synchronisez-le à nouveau."),
+                        ),
                     }
                 }
                 if let Ok(hist_path) = history_path(handle) {
-                    restore_history_file(&mut eng, &hist_path);
+                    if let Err(unreadable) = restore_history_file(&mut eng, &hist_path) {
+                        let outcome = match &unreadable.backup {
+                            Some(copy) => format!("copie conservée dans {}", copy.display()),
+                            None => {
+                                app.state::<AppState>()
+                                    .history_locked
+                                    .store(true, Ordering::Relaxed);
+                                format!(
+                                    "{} est laissé intact, rien ne sera enregistré jusqu'au prochain lancement",
+                                    hist_path.display()
+                                )
+                            }
+                        };
+                        add_load_warning(
+                            handle,
+                            format!("Historique illisible ({}) : {outcome}.", unreadable.reason),
+                        );
+                    }
                     if eng.take_dirty_history() {
                         persist_history_best_effort(handle, &eng);
                     }
@@ -508,6 +570,7 @@ pub fn run() {
 mod tests {
     use super::*;
     use albion_core::events::AlbionTelemetryEvent;
+    use albion_core::protocol16::FixPoint;
 
     fn engine() -> AnalyzerEngine {
         AnalyzerEngine::new(Catalog::from_json_str(CATALOG_JSON).unwrap(), 1_000)
@@ -516,6 +579,13 @@ mod tests {
     #[test]
     fn harvested_t8_fiber_survives_a_restart() {
         let mut played = engine();
+        played.ingest_telemetry_event(
+            AlbionTelemetryEvent::UpdateMoney {
+                object_id: 7,
+                current_player_silver: FixPoint::from_f64(51_000.0),
+            },
+            1_050,
+        );
         played.ingest_telemetry_event(
             AlbionTelemetryEvent::HarvestFinished {
                 user_object_id: 7,
@@ -536,10 +606,49 @@ mod tests {
         settings::save_data(&path, &history).unwrap();
 
         let mut restarted = engine();
-        restore_history_file(&mut restarted, &path);
+        restore_history_file(&mut restarted, &path).unwrap();
 
         assert_eq!(restarted.export_history(), history);
         assert!(path.exists());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_corrupt_history_is_kept_after_a_restart() {
+        let dir =
+            std::env::temp_dir().join(format!("albion-stats-test-corrupt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session_history.json");
+
+        for content in ["{ \"lootLog\": [tronqué", "42"] {
+            std::fs::write(&path, content).unwrap();
+            let mut restarted = engine();
+            let unreadable = restore_history_file(&mut restarted, &path).unwrap_err();
+            settings::save_data(&path, &restarted.export_history()).unwrap();
+
+            let backup = unreadable.backup.expect("moved aside");
+            assert_eq!(std::fs::read_to_string(backup).unwrap(), content);
+        }
+        assert!(dir.join("session_history.json.bad").exists());
+        assert!(dir.join("session_history.json.bad2").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_history_that_cannot_be_read_is_reported_as_still_in_place() {
+        let dir =
+            std::env::temp_dir().join(format!("albion-stats-test-locked-{}", std::process::id()));
+        // A folder where the file should be: reading fails and nothing can be moved aside.
+        std::fs::create_dir_all(&dir).unwrap();
+        let unreadable = restore_history_file(&mut engine(), &dir).unwrap_err();
+        assert!(unreadable.backup.is_none());
+        assert!(dir.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_history_is_not_a_problem() {
+        let path = std::env::temp_dir().join("albion-stats-test-no-such-history.json");
+        restore_history_file(&mut engine(), &path).unwrap();
     }
 }

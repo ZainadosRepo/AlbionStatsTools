@@ -1,11 +1,12 @@
 //! Atomic JSON persistence in the user's application config directory.
 //! Writes to `.json.tmp` then renames, and moves corrupted files aside to `.json.bad`.
 
+use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Caps what the webview may write; our own history and catalog are not limited.
 const MAX_SETTINGS_BYTES: usize = 1 << 20;
@@ -34,8 +35,7 @@ pub fn load(path: &Path) -> Result<LoadedSettings, String> {
             warning: None,
         }),
         Err(e) => {
-            let backup = path.with_extension("json.bad");
-            fs::rename(path, &backup)
+            let backup = set_aside(path)
                 .map_err(|r| format!("{}: {e}, sauvegarde impossible : {r}", path.display()))?;
             let warning = format!(
                 "réglages illisibles ({e}), copie conservée dans {}",
@@ -47,6 +47,52 @@ pub fn load(path: &Path) -> Result<LoadedSettings, String> {
             })
         }
     }
+}
+
+/// A data file that exists but could not be loaded.
+#[derive(Debug)]
+pub struct Unreadable {
+    pub reason: String,
+    /// Where the file was moved. `None` means it is still in place and must not be overwritten.
+    pub backup: Option<PathBuf>,
+}
+
+/// Loads data written by [`save_data`]; a file that does not parse is moved aside.
+pub fn load_data<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, Unreadable> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(Unreadable {
+                reason: e.to_string(),
+                backup: None,
+            })
+        }
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| match set_aside(path) {
+            Ok(backup) => Unreadable {
+                reason: e.to_string(),
+                backup: Some(backup),
+            },
+            Err(r) => Unreadable {
+                reason: format!("{e}, mise de côté impossible : {r}"),
+                backup: None,
+            },
+        })
+}
+
+/// Renames a corrupt file to `.json.bad`, or `.json.bad2`… so an earlier copy is never lost.
+fn set_aside(path: &Path) -> std::io::Result<PathBuf> {
+    let mut backup = path.with_extension("json.bad");
+    let mut copy = 2;
+    while backup.try_exists()? {
+        backup = path.with_extension(format!("json.bad{copy}"));
+        copy += 1;
+    }
+    fs::rename(path, &backup)?;
+    Ok(backup)
 }
 
 pub fn save(path: &Path, settings: &Value) -> Result<(), String> {
