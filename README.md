@@ -60,7 +60,7 @@ Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur 
 - Prix du marché dans les sept villes (Caerleon, les cités royales et Brecilien), d'après [Albion Online Data Project](https://www.albion-online-data.com/).
 - Calculateur d'artisanat : retour de ressources, taxe de station, taxes du marché et marge. Les matériaux sont cotés d'après la recette ; un coût inconnu reste à saisir, et aucune marge ne s'affiche avant.
 
-Les numéros des objets et des sorts changent avec les mises à jour du jeu : l'application est donc livrée sans leurs noms, et les affiche par numéro. Un message propose de télécharger le catalogue du jeu (45 Mo) au premier lancement ; le bouton reste dans les **Réglages**, pour le reprendre après une mise à jour. Rien n'est téléchargé sans votre accord.
+Les numéros des objets et des sorts changent avec les mises à jour du jeu : l'application est donc livrée sans leurs noms, et les affiche par numéro. Un message propose de télécharger le catalogue du jeu (45 Mo) au premier lancement ; le bouton reste dans les **Réglages**, pour le reprendre après une mise à jour. Ce téléchargement ne part jamais tout seul.
 
 ## Ce que l'application lit, et le risque
 
@@ -78,7 +78,7 @@ L'application contacte ces services, et eux seuls :
 | Service | Quand | Ce qui est envoyé |
 | --- | --- | --- |
 | `github.com` | au lancement | demande de la dernière version |
-| `raw.githubusercontent.com` ([ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps)) | quand vous téléchargez le catalogue | demande des fichiers publics d'objets, de zones et de sorts |
+| `raw.githubusercontent.com` ([ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps)) | quand vous téléchargez le catalogue | demande des fichiers publics d'objets, de zones, de sorts et de recettes |
 | `*.albion-online-data.com` | à la recherche de prix | les objets cotés, dont ceux de votre session si vous demandez sa valeur |
 | `render.albiononline.com` (éditeur du jeu) | à l'affichage | les icônes des objets et des sorts visibles à l'écran |
 
