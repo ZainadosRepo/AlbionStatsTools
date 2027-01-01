@@ -61,10 +61,11 @@ const SAMPLE_PLAYERS = [
 ];
 
 test("formatNumber and formatDuration format compact French metrics", () => {
-  assert.equal(formatNumber(5390), "5390");
-  assert.equal(formatNumber(18450), "18,5 k");
-  assert.equal(formatNumber(2450000), "2,45 M");
-  assert.equal(formatExactInt(445000), "445 000");
+  assert.equal(formatNumber(5390), "5\u00a0390");
+  assert.equal(formatNumber(1234.56, 1), "1\u00a0234,6");
+  assert.equal(formatNumber(18450), "18,5\u00a0k");
+  assert.equal(formatNumber(2450000), "2,45\u00a0M");
+  assert.equal(formatExactInt(445000), "445\u00a0000");
   assert.equal(formatDuration(16), "16s");
   assert.equal(formatDuration(138), "02m 18s");
   assert.equal(formatDuration(3725), "1h 02m 05s");
@@ -81,14 +82,14 @@ test("rankMeterPlayers orders by active mode and computes relative bar and share
   const byHeal = rankMeterPlayers(SAMPLE_PLAYERS, "heal");
   assert.equal(byHeal[0].name, "Seraphina");
   assert.equal(byHeal[0].barPercent, 100);
-  assert.ok(byHeal[0].secondaryLabel.includes("OH 27%"));
+  assert.ok(byHeal[0].secondaryLabel.includes("27\u00a0% en excès"));
 });
 
 test("formatMeterClipboard supports compact and full party chat formats", () => {
   const compact = formatMeterClipboard(SAMPLE_PLAYERS, "damage", "compact", "Brumes T8", 16);
   assert.ok(compact.startsWith("[Albion Stats • Dégâts • Brumes T8 • 16s]"));
   assert.ok(compact.includes("1. Aurelia"));
-  assert.ok(compact.includes("2. Kaelen"));
+  assert.ok(compact.includes("2. Kaelen 2\u00a0150 (29\u00a0%)"));
 
   const full = formatMeterClipboard(SAMPLE_PLAYERS, "heal", "full", "Brumes T8", 16);
   assert.ok(full.includes("Seraphina [Sanctificateur T8.2]"));
@@ -214,6 +215,26 @@ test("computeRecipeMaterialCosts computes exact live returnable and artefact cos
   assert.equal(stewEval.nonReturnablePerUnit, (90 * 4000) / 10);
 });
 
+test("computeRecipeMaterialCosts leaves a cost unknown when one of its materials has no price", () => {
+  const costs = computeRecipeMaterialCosts(
+    {
+      amountCrafted: 1,
+      ingredients: [
+        { uniqueName: "T4_PLANKS", count: 2, isReturnable: true },
+        { uniqueName: "T4_METALBAR", count: 2, isReturnable: true },
+        { uniqueName: "T4_ARTEFACT", count: 1, isReturnable: false },
+      ],
+    },
+    [
+      { itemId: "T4_PLANKS", bestSellPrice: 100 },
+      { itemId: "T4_ARTEFACT", bestSellPrice: 5000 },
+    ],
+  );
+  assert.equal(costs.returnablePerUnit, null);
+  assert.equal(costs.nonReturnablePerUnit, 5000);
+  assert.equal(costs.missingCount, 1);
+});
+
 test("collectSessionPriceableItems aggregates loot and gathering quantities", () => {
   const { items, qtyByItem } = collectSessionPriceableItems({
     lootLog: [
@@ -252,7 +273,6 @@ test("parseItemTierAndEnchantment and getCityBadgeInfo provide accurate Albion U
 
   const martlock = getCityBadgeInfo("Martlock");
   assert.equal(martlock.key, "martlock");
-  assert.equal(martlock.icon, "🛡️");
   assert.equal(martlock.label, "Martlock");
 
   const fallback = getCityBadgeInfo("Unknown Realm");

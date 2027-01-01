@@ -2,23 +2,26 @@
 
 export const METER_MODES = ["damage", "dps", "heal", "hps", "overheal", "taken"];
 
+const groupThousands = (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00a0");
+
 export const formatNumber = (value, decimals = 0) => {
   const num = Number(value);
   if (!Number.isFinite(num)) return "0";
   const abs = Math.abs(num);
   if (abs >= 1_000_000) {
-    return `${(Math.round((num / 1_000_000) * 100) / 100).toFixed(2).replace(".", ",")} M`;
+    return `${(Math.round((num / 1_000_000) * 100) / 100).toFixed(2).replace(".", ",")}\u00a0M`;
   }
   if (abs >= 10_000) {
-    return `${(Math.round((num / 1_000) * 10) / 10).toFixed(1).replace(".", ",")} k`;
+    return `${(Math.round((num / 1_000) * 10) / 10).toFixed(1).replace(".", ",")}\u00a0k`;
   }
-  return num.toFixed(decimals).replace(".", ",");
+  const [whole, fraction] = num.toFixed(decimals).split(".");
+  return fraction ? `${groupThousands(whole)},${fraction}` : groupThousands(whole);
 };
 
-export const formatExactInt = (value) => {
-  const num = Math.round(Number(value) || 0);
-  return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-};
+export const formatExactInt = (value) => groupThousands(String(Math.round(Number(value) || 0)));
+
+export const formatPercent = (value, decimals = 1) =>
+  `${(Number(value) || 0).toFixed(decimals).replace(".", ",")}\u00a0%`;
 
 export const formatDuration = (seconds) => {
   const total = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -74,28 +77,28 @@ export const rankMeterPlayers = (players, mode = "damage") => {
     switch (activeMode) {
       case "dps":
         primaryLabel = `${formatNumber(p.dps, 1)} /s`;
-        secondaryLabel = `${formatNumber(p.damage)} total (${sharePercent.toFixed(1)}%)`;
+        secondaryLabel = `${formatNumber(p.damage)} au total (${formatPercent(sharePercent)})`;
         break;
       case "heal":
         primaryLabel = formatNumber(p.heal);
-        secondaryLabel = `${formatNumber(p.hps, 1)} HPS • OH ${(p.overhealPercent || 0).toFixed(0)}% (${sharePercent.toFixed(1)}%)`;
+        secondaryLabel = `${formatNumber(p.hps, 1)} HPS, ${formatPercent(p.overhealPercent, 0)} en excès (${formatPercent(sharePercent)})`;
         break;
       case "hps":
         primaryLabel = `${formatNumber(p.hps, 1)} /s`;
-        secondaryLabel = `${formatNumber(p.heal)} soins • OH ${(p.overhealPercent || 0).toFixed(0)}%`;
+        secondaryLabel = `${formatNumber(p.heal)} soins, ${formatPercent(p.overhealPercent, 0)} en excès`;
         break;
       case "overheal":
-        primaryLabel = `${formatNumber(p.overhealed)} OH`;
-        secondaryLabel = `${(p.overhealPercent || 0).toFixed(1)}% des soins bruts`;
+        primaryLabel = formatNumber(p.overhealed);
+        secondaryLabel = `${formatPercent(p.overhealPercent)} des soins bruts`;
         break;
       case "taken":
         primaryLabel = formatNumber(p.takenDamage);
-        secondaryLabel = `${sharePercent.toFixed(1)}% subis`;
+        secondaryLabel = `${formatPercent(sharePercent)} du groupe`;
         break;
       case "damage":
       default:
         primaryLabel = formatNumber(p.damage);
-        secondaryLabel = `${formatNumber(p.dps, 1)} DPS (${sharePercent.toFixed(1)}%)`;
+        secondaryLabel = `${formatNumber(p.dps, 1)} DPS (${formatPercent(sharePercent)})`;
         break;
     }
 
@@ -128,7 +131,7 @@ export const formatMeterClipboard = (
       : mode === "taken"
         ? "Subis"
         : mode === "overheal"
-          ? "Overheal"
+          ? "Soins en excès"
           : "Dégâts";
 
   if (style === "compact") {
@@ -136,7 +139,7 @@ export const formatMeterClipboard = (
       .slice(0, 5)
       .map(
         (p) =>
-          `${p.rank}. ${p.name} ${p.primaryLabel} (${p.sharePercent.toFixed(0)}%)`,
+          `${p.rank}. ${p.name} ${p.primaryLabel} (${formatPercent(p.sharePercent, 0)})`,
       );
     return `[Albion Stats • ${modeLabel} • ${mapName} • ${formatDuration(combatSeconds)}] ${parts.join(" | ")}`;
   }
@@ -323,8 +326,8 @@ export const buildAlbionSpellIconCandidates = (spell, size = 64) => {
 };
 
 /**
- * Evaluates exact per-crafted-unit returnable resource and non-returnable artefact costs
- * from a catalog `CraftingRecipe` and summarized Albion Data Project price rows.
+ * Cost of the materials for one crafted unit, apart for those the station partly returns.
+ * A cost is null as soon as one of its materials has no price: a partial sum would look cheap.
  */
 export const computeRecipeMaterialCosts = (recipe, summarizedPrices = []) => {
   if (!recipe || !Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0) {
@@ -333,8 +336,8 @@ export const computeRecipeMaterialCosts = (recipe, summarizedPrices = []) => {
   const amountCrafted = Math.max(1, Number(recipe.amountCrafted) || 1);
   const byId = new Map((summarizedPrices || []).map((r) => [r.itemId, r]));
 
-  let returnablePerUnitFloat = 0;
-  let nonReturnablePerUnitFloat = 0;
+  let returnablePerUnit = 0;
+  let nonReturnablePerUnit = 0;
   let pricedCount = 0;
   let missingCount = 0;
 
@@ -352,8 +355,9 @@ export const computeRecipeMaterialCosts = (recipe, summarizedPrices = []) => {
     if (unitPrice > 0) pricedCount += 1;
     else missingCount += 1;
 
-    if (ing.isReturnable) returnablePerUnitFloat += linePerCraftedUnit;
-    else nonReturnablePerUnitFloat += linePerCraftedUnit;
+    const add = (sum) => (sum === null || unitPrice === 0 ? null : sum + linePerCraftedUnit);
+    if (ing.isReturnable) returnablePerUnit = add(returnablePerUnit);
+    else nonReturnablePerUnit = add(nonReturnablePerUnit);
 
     return {
       uniqueName: ing.uniqueName,
@@ -373,8 +377,8 @@ export const computeRecipeMaterialCosts = (recipe, summarizedPrices = []) => {
     amountCrafted,
     craftingFocus: Number(recipe.craftingFocus) || 0,
     itemValue: Number(recipe.itemValue) || 0,
-    returnablePerUnit: Math.round(returnablePerUnitFloat),
-    nonReturnablePerUnit: Math.round(nonReturnablePerUnitFloat),
+    returnablePerUnit: returnablePerUnit === null ? null : Math.round(returnablePerUnit),
+    nonReturnablePerUnit: nonReturnablePerUnit === null ? null : Math.round(nonReturnablePerUnit),
     pricedCount,
     missingCount,
     lines,
@@ -429,20 +433,20 @@ export const parseItemTierAndEnchantment = (uniqueName) => {
 };
 
 export const CITY_INFO = {
-  Martlock: { key: "martlock", icon: "🛡️", label: "Martlock" },
-  Caerleon: { key: "caerleon", icon: "⚔️", label: "Caerleon" },
-  Bridgewatch: { key: "bridgewatch", icon: "🏜️", label: "Bridgewatch" },
-  Lymhurst: { key: "lymhurst", icon: "🌲", label: "Lymhurst" },
-  "Fort Sterling": { key: "fort-sterling", icon: "❄️", label: "Fort Sterling" },
-  Thetford: { key: "thetford", icon: "🌿", label: "Thetford" },
-  Brecilien: { key: "brecilien", icon: "🌸", label: "Brecilien" },
-  "Black Market": { key: "black-market", icon: "🏴", label: "Marché Noir" },
+  Martlock: { key: "martlock", label: "Martlock" },
+  Caerleon: { key: "caerleon", label: "Caerleon" },
+  Bridgewatch: { key: "bridgewatch", label: "Bridgewatch" },
+  Lymhurst: { key: "lymhurst", label: "Lymhurst" },
+  "Fort Sterling": { key: "fort-sterling", label: "Fort Sterling" },
+  Thetford: { key: "thetford", label: "Thetford" },
+  Brecilien: { key: "brecilien", label: "Brecilien" },
+  "Black Market": { key: "black-market", label: "Marché Noir" },
 };
 
 export const getCityBadgeInfo = (cityName) => {
   const clean = String(cityName ?? "").trim();
   if (!clean || clean === "-") return null;
-  return CITY_INFO[clean] || { key: "default", icon: "🏛️", label: clean };
+  return CITY_INFO[clean] || { key: "default", label: clean };
 };
 
 const EMPTY_GATHERING_TOTALS = {
