@@ -395,7 +395,7 @@ fn persist_history_best_effort(app: &AppHandle, eng: &AnalyzerEngine) {
     persist_history(app, &eng.export_history());
 }
 
-/// The only place that writes the history, so a file we could not read is never overwritten.
+/// The only place that writes the history, so a file not read yet, or unreadable, is never overwritten.
 fn persist_history(app: &AppHandle, history: &PersistedHistory) {
     if app
         .state::<AppState>()
@@ -472,7 +472,7 @@ pub fn run() {
             engine,
             capture_status,
             last_history_flush_ms: AtomicU64::new(now),
-            history_locked: AtomicBool::new(false),
+            history_locked: AtomicBool::new(true),
             load_warnings: Mutex::default(),
             storage_errors: Mutex::default(),
         })
@@ -511,19 +511,24 @@ pub fn run() {
                         ),
                     }
                 }
-                if let Ok(hist_path) = history_path(handle) {
-                    if let Err(unreadable) = restore_history_file(&mut eng, &hist_path) {
+                match history_path(handle) {
+                    Err(e) => add_load_warning(
+                        handle,
+                        format!("Dossier de données introuvable ({e}) : rien ne sera enregistré."),
+                    ),
+                    Ok(hist_path) => {
+                    let restored = restore_history_file(&mut eng, &hist_path);
+                    let may_write = restored.as_ref().map_or_else(|u| u.backup.is_some(), |()| true);
+                    app.state::<AppState>()
+                        .history_locked
+                        .store(!may_write, Ordering::Relaxed);
+                    if let Err(unreadable) = restored {
                         let outcome = match &unreadable.backup {
                             Some(copy) => format!("copie conservée dans {}", copy.display()),
-                            None => {
-                                app.state::<AppState>()
-                                    .history_locked
-                                    .store(true, Ordering::Relaxed);
-                                format!(
-                                    "{} est laissé intact, rien ne sera enregistré jusqu'au prochain lancement",
-                                    hist_path.display()
-                                )
-                            }
+                            None => format!(
+                                "{} est laissé intact, rien ne sera enregistré jusqu'au prochain lancement",
+                                hist_path.display()
+                            ),
                         };
                         add_load_warning(
                             handle,
@@ -532,6 +537,7 @@ pub fn run() {
                     }
                     if eng.take_dirty_history() {
                         persist_history_best_effort(handle, &eng);
+                    }
                     }
                 }
                 eng.refresh_catalog_bindings();
@@ -620,7 +626,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("session_history.json");
 
-        for content in ["{ \"lootLog\": [tronqué", "42"] {
+        for content in ["{ \"lootLog\": [tronqué", "42", "{ \"autre\": 1 }"] {
             std::fs::write(&path, content).unwrap();
             let mut restarted = engine();
             let unreadable = restore_history_file(&mut restarted, &path).unwrap_err();
@@ -631,6 +637,7 @@ mod tests {
         }
         assert!(dir.join("session_history.json.bad").exists());
         assert!(dir.join("session_history.json.bad2").exists());
+        assert!(dir.join("session_history.json.bad3").exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

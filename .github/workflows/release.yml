@@ -26,6 +26,8 @@ jobs:
             targets: aarch64-apple-darwin,x86_64-apple-darwin
     # A manual run from a branch would hand the signing key to unreviewed code.
     if: github.ref_type == 'tag'
+    # Holds the signing key once the environment exists in the repository settings.
+    environment: release
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

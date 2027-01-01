@@ -6,8 +6,8 @@
 
 use albion_core::engine::AnalyzerEngine;
 use albion_core::photon::{
-    extract_udp_from_ip_packet, is_photon_port, looks_like_photon, Ipv4FragmentAssembler,
-    OwnedUdpDatagram, UdpDatagramSlice,
+    extract_udp_from_ip_packet, is_photon_port, Ipv4FragmentAssembler, OwnedUdpDatagram,
+    UdpDatagramSlice,
 };
 use serde::{Deserialize, Serialize};
 #[cfg(debug_assertions)]
@@ -217,10 +217,7 @@ pub fn find_ipv4_udp_in_frame(frame: &[u8]) -> Option<UdpDatagramSlice<'_>> {
         let Some(udp) = extract_udp_from_ip_packet(candidate) else {
             continue;
         };
-        if is_photon_port(udp.src_port)
-            || is_photon_port(udp.dst_port)
-            || looks_like_photon(udp.payload)
-        {
+        if is_photon_port(udp.src_port) || is_photon_port(udp.dst_port) {
             return Some(udp);
         }
     }
@@ -253,9 +250,7 @@ pub fn extract_udp_segment_for_photon(segment: &[u8]) -> Option<UdpDatagramSlice
 
 #[inline]
 fn matches_photon_dgram(dgram: &OwnedUdpDatagram) -> bool {
-    is_photon_port(dgram.src_port)
-        || is_photon_port(dgram.dst_port)
-        || looks_like_photon(&dgram.payload)
+    is_photon_port(dgram.src_port) || is_photon_port(dgram.dst_port)
 }
 
 /// Extracts a Photon UDP datagram from a link-layer capture frame given its `pcap_datalink` type,
@@ -339,10 +334,7 @@ pub fn extract_photon_udp_from_datalink(
 
     if let Some(ip_packet) = ip_slice {
         if let Some(udp) = extract_udp_from_ip_packet(ip_packet) {
-            if is_photon_port(udp.src_port)
-                || is_photon_port(udp.dst_port)
-                || looks_like_photon(udp.payload)
-            {
+            if is_photon_port(udp.src_port) || is_photon_port(udp.dst_port) {
                 return Some(OwnedUdpDatagram {
                     src_port: udp.src_port,
                     dst_port: udp.dst_port,
@@ -487,7 +479,7 @@ fn start_replay_relay(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<Capt
             let mut buf = vec![0u8; 65_535];
             while let Ok((len, _peer)) = sock.recv_from(&mut buf) {
                 let slice = &buf[..len];
-                if looks_like_photon(slice) {
+                if albion_core::photon::looks_like_photon(slice) {
                     if let Ok(mut st) = status.lock() {
                         st.raw_datagrams_seen += 1;
                     }
@@ -1057,7 +1049,8 @@ fn windows_raw_interface_loop(
     engine: Arc<Mutex<AnalyzerEngine>>,
     status: Arc<Mutex<CaptureStatus>>,
 ) {
-    let _winsock_guard = UdpSocket::bind("127.0.0.1:0");
+    // The standard library starts Winsock with its first socket; the socket itself is not needed.
+    drop(UdpSocket::bind("127.0.0.1:0"));
 
     // SAFETY: Standard Winsock2 calls with valid stack buffers and bounds-checked lengths.
     unsafe {
@@ -1183,10 +1176,7 @@ fn windows_raw_interface_loop(
             let packet = &buf[..n as usize];
             let now_ms = now_unix_ms();
             if let Some(udp) = extract_udp_from_ip_packet(packet) {
-                if is_photon_port(udp.src_port)
-                    || is_photon_port(udp.dst_port)
-                    || looks_like_photon(udp.payload)
-                {
+                if is_photon_port(udp.src_port) || is_photon_port(udp.dst_port) {
                     if let Ok(mut st) = status.lock() {
                         st.raw_datagrams_seen += 1;
                     }
@@ -1216,7 +1206,8 @@ fn windows_raw_v6_interface_loop(
     engine: Arc<Mutex<AnalyzerEngine>>,
     status: Arc<Mutex<CaptureStatus>>,
 ) {
-    let _winsock_guard = UdpSocket::bind("[::]:0");
+    // The standard library starts Winsock with its first socket; the socket itself is not needed.
+    drop(UdpSocket::bind("127.0.0.1:0"));
 
     // SAFETY: Standard Winsock2 IPv6 raw socket calls with valid 28-byte SockAddrIn6 and slice bounds.
     unsafe {
@@ -1278,11 +1269,7 @@ fn windows_raw_v6_interface_loop(
             }
             let packet = &buf[..n as usize];
             let udp = extract_udp_from_ip_packet(packet)
-                .filter(|u| {
-                    is_photon_port(u.src_port)
-                        || is_photon_port(u.dst_port)
-                        || looks_like_photon(u.payload)
-                })
+                .filter(|u| is_photon_port(u.src_port) || is_photon_port(u.dst_port))
                 .or_else(|| extract_udp_segment_for_photon(packet));
 
             if let Some(udp) = udp {

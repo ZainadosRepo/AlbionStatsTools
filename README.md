@@ -63,7 +63,7 @@ Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur 
 Albion Stats **n'est ni approuvé ni soutenu par Sandbox Interactive**, l'éditeur d'Albion Online. Aucun accord officiel n'autorise les compteurs de dégâts, et les conditions d'utilisation du jeu peuvent changer : l'utiliser se fait à vos risques, sanction du compte comprise.
 
 - **Lecture seule** : l'application lit une copie des paquets que le jeu reçoit et envoie sur cette machine. Elle n'envoie rien au jeu, ne lit pas sa mémoire, ne modifie pas ses fichiers et n'automatise aucune action.
-- **Vous et votre groupe seulement** : rien n'est compté tant que votre personnage n'est pas identifié, et les joueurs hors du groupe ne sont ni mesurés ni affichés.
+- **Vous et votre groupe seulement** : les joueurs hors du groupe ne sont ni mesurés, ni affichés, ni enregistrés. Le butin pris sur l'un d'eux est noté « Hors groupe », sans son nom. L'application ne devine pas qui vous êtes : sans votre personnage ni votre groupe, le compteur reste vide.
 - **Aucun overlay** : l'application reste dans sa propre fenêtre, jamais par-dessus le jeu.
 - **Cette machine seulement** : la carte réseau n'est pas placée en mode promiscuous, le trafic des autres appareils du réseau n'est pas capté.
 

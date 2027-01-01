@@ -20,6 +20,8 @@ const MAX_SNAPSHOTS: usize = 30;
 const MAX_ARCHIVED_SESSIONS: usize = 30;
 const MAX_SESSION_ZONES: usize = 100;
 const LOOT_DEDUP_WINDOW_MS: u64 = 2_000;
+/// Replaces the name of a looted player who is not in the group.
+const OUTSIDE_GROUP: &str = "Hors groupe";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -393,7 +395,7 @@ pub struct AppSnapshot {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PersistedHistory {
-    #[serde(default)]
+    // Required: written by every version, so an unrelated JSON file is refused, not read as empty.
     pub snapshots: Vec<MeterSnapshot>,
     #[serde(default)]
     pub archived_sessions: Vec<ArchivedSession>,
@@ -405,6 +407,15 @@ pub struct PersistedHistory {
     pub gathering_log: Vec<GatheringEntry>,
     #[serde(default)]
     pub loot_log: Vec<LootLogEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Pickup {
+    looted_by: String,
+    looted_from: String,
+    item_index: i32,
+    quantity: i32,
+    is_silver: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -485,6 +496,7 @@ pub struct AnalyzerEngine {
     live_session_gathering_log: Vec<GatheringEntry>,
     live_session_loot_log: Vec<LootLogEntry>,
     live_session_trades: Vec<TradeLogEntry>,
+    recent_pickups: Vec<(u64, Pickup)>,
     next_seq_id: u64,
 }
 
@@ -595,6 +607,7 @@ impl AnalyzerEngine {
             live_session_gathering_log: Vec::new(),
             live_session_loot_log: Vec::new(),
             live_session_trades: Vec::new(),
+            recent_pickups: Vec::new(),
             next_seq_id: 1,
         }
     }
@@ -662,6 +675,10 @@ impl AnalyzerEngine {
                 self.awaiting_cluster_respawn = false;
 
                 if user_guid != Guid16::default() {
+                    if self.local_player_guid != user_guid {
+                        // Another character logged in: the previous one's group is not theirs.
+                        self.leave_party();
+                    }
                     self.local_player_guid = user_guid;
                 }
                 let final_username = if !Self::is_placeholder_player_name(&username) {
@@ -740,6 +757,7 @@ impl AnalyzerEngine {
                 guild_name,
                 equipment,
             } => {
+                self.release_reused_object_id(object_id, guid);
                 let matches_self_guid = guid != Guid16::default() && guid == self.local_player_guid;
                 let matches_self_id =
                     self.local_player.object_id != 0 && object_id == self.local_player.object_id;
@@ -884,6 +902,8 @@ impl AnalyzerEngine {
                 party_object_id: _,
                 members,
             } => {
+                // The event lists the whole group: whoever is missing from it has left.
+                self.leave_party();
                 for (guid, username) in members {
                     self.party_guids.insert(guid, username.clone());
                     if let Some(&obj_id) = self.guid_to_object_id.get(&guid) {
@@ -921,6 +941,10 @@ impl AnalyzerEngine {
                 party_object_id: _,
                 user_guid,
             } => {
+                if user_guid != Guid16::default() && user_guid == self.local_player_guid {
+                    self.leave_party();
+                    return;
+                }
                 self.party_guids.remove(&user_guid);
                 if let Some(&obj_id) = self.guid_to_object_id.get(&user_guid) {
                     if let Some(ent) = self.entities.get_mut(&obj_id) {
@@ -930,17 +954,12 @@ impl AnalyzerEngine {
                     }
                 }
             }
-            AlbionTelemetryEvent::PartyDisbanded { .. } => {
-                self.party_guids.clear();
-                for ent in self.entities.values_mut() {
-                    ent.is_party = ent.is_self;
-                }
-            }
+            AlbionTelemetryEvent::PartyDisbanded { .. } => self.leave_party(),
             AlbionTelemetryEvent::ActiveSpellEffectsUpdate {
                 causer_id,
                 spell_indices,
             } => {
-                // Weapon inference (`DetectUsedWeapon`) restricted strictly to party/self
+                // Weapon inference restricted strictly to party/self
                 let is_party_or_self = (causer_id == self.local_player.object_id
                     && self.local_player.object_id != 0)
                     || self
@@ -1233,7 +1252,7 @@ impl AnalyzerEngine {
                 item_index,
                 quantity,
             } => {
-                if self.is_party_or_self_looter(&looted_by_name) {
+                if self.is_party_or_self_name(&looted_by_name) {
                     self.handle_loot_grabbed(
                         object_id,
                         looted_from_name,
@@ -1357,6 +1376,31 @@ impl AnalyzerEngine {
             entry.damage += acc.damage;
             entry.heal += acc.heal;
             entry.overhealed += acc.overhealed;
+        }
+    }
+
+    /// Forgets the group: from here on, only the local player is measured.
+    fn leave_party(&mut self) {
+        self.party_guids.clear();
+        for ent in self.entities.values_mut() {
+            ent.is_party = ent.is_self;
+        }
+    }
+
+    /// The server hands an object id out again after a zone change. When `guid` shows up under an id
+    /// still held by someone else, that holder moves to an unused negative id until seen again.
+    fn release_reused_object_id(&mut self, object_id: i64, guid: Guid16) {
+        let held_by_another = self.entities.get(&object_id).is_some_and(|holder| {
+            guid != Guid16::default() && holder.guid != Guid16::default() && holder.guid != guid
+        });
+        if !held_by_another {
+            return;
+        }
+        let lowest_id = self.entities.keys().next().copied().unwrap_or(0);
+        let parked_id = lowest_id.min(0) - 1;
+        self.migrate_entity_id(object_id, parked_id);
+        if self.local_player.object_id == object_id {
+            self.local_player.object_id = parked_id;
         }
     }
 
@@ -1668,7 +1712,7 @@ impl AnalyzerEngine {
             && (object_id == 0 || object_id == self.local_player.object_id)
     }
 
-    fn is_party_or_self_looter(&self, name: &str) -> bool {
+    fn is_party_or_self_name(&self, name: &str) -> bool {
         if name.is_empty() {
             return false;
         }
@@ -2392,18 +2436,31 @@ impl AnalyzerEngine {
             }
         }
 
-        // 2-second deduplication window for repeated pickup notifications
-        let is_dup = self.loot_log.iter().take(16).any(|prev| {
-            now_ms.saturating_sub(prev.timestamp_ms) <= LOOT_DEDUP_WINDOW_MS
-                && prev.is_silver == is_silver
-                && prev.item_index == item_index
-                && prev.quantity == quantity
-                && prev.looted_by == looted_by_name
-                && prev.looted_from == looted_from_name
-        });
-        if is_dup {
+        // The server repeats pickup notifications. Compared on the real source name, which the log
+        // does not keep, so the same item taken from two players still counts twice.
+        let pickup = Pickup {
+            looted_by: looted_by_name.clone(),
+            looted_from: looted_from_name.clone(),
+            item_index,
+            quantity,
+            is_silver,
+        };
+        self.recent_pickups
+            .retain(|(seen_ms, _)| now_ms.saturating_sub(*seen_ms) <= LOOT_DEDUP_WINDOW_MS);
+        if self.recent_pickups.iter().any(|(_, seen)| *seen == pickup) {
             return;
         }
+        self.recent_pickups.push((now_ms, pickup));
+
+        // `@…` is a game text key (creature, chest); anything else can be a player's name.
+        let looted_from_name = if looted_from_name.is_empty()
+            || looted_from_name.starts_with('@')
+            || self.is_party_or_self_name(&looted_from_name)
+        {
+            looted_from_name
+        } else {
+            OUTSIDE_GROUP.into()
+        };
 
         let item = self.catalog.item(item_index);
         let unique_name = if is_silver {
@@ -4230,6 +4287,173 @@ mod tests {
             4_500,
         );
         assert_eq!(engine.snapshot(4_600).inspected_players.len(), 1);
+    }
+
+    /// "Aurelia" (object 101) grouped with "Borin" (object 202).
+    fn engine_with_group() -> AnalyzerEngine {
+        let mut engine = AnalyzerEngine::new(Catalog::from_json_str(EMBEDDED).unwrap(), 1_000);
+        engine.ingest_telemetry_event(
+            AlbionTelemetryEvent::JoinResponse {
+                user_object_id: 101,
+                user_guid: Guid16([0xAA; 16]),
+                username: "Aurelia".into(),
+                map_index: "3005".into(),
+                main_map_index: "3005".into(),
+                guild_name: String::new(),
+                alliance_name: String::new(),
+                current_focus_points: 0.0,
+                max_focus_points: 0.0,
+                silver: FixPoint::from_f64(0.0),
+                gold: FixPoint::from_f64(0.0),
+                learning_points: FixPoint::from_f64(0.0),
+                reputation: 0.0,
+                is_respec_active: false,
+            },
+            1_000,
+        );
+        engine.ingest_telemetry_event(
+            AlbionTelemetryEvent::PartyJoined {
+                party_object_id: 900,
+                members: vec![
+                    (Guid16([0xAA; 16]), "Aurelia".into()),
+                    (Guid16([0xCC; 16]), "Borin".into()),
+                ],
+            },
+            1_000,
+        );
+        engine.ingest_telemetry_event(seen(202, 0xCC, "Borin"), 1_000);
+        engine
+    }
+
+    fn seen(object_id: i64, guid: u8, name: &str) -> AlbionTelemetryEvent {
+        AlbionTelemetryEvent::NewCharacter {
+            object_id,
+            name: name.into(),
+            guid: Guid16([guid; 16]),
+            guild_name: String::new(),
+            equipment: CharacterEquipment::default(),
+        }
+    }
+
+    fn hit_by(causer_id: i64) -> AlbionTelemetryEvent {
+        AlbionTelemetryEvent::HealthUpdate(HealthTick {
+            affected_object_id: 5000,
+            timestamp: 1,
+            health_change: -100.0,
+            new_health_value: 900.0,
+            effect_type: EffectType::Physical,
+            effect_origin: EffectOrigin::Direct,
+            causer_id,
+            causing_spell_index: 2404,
+        })
+    }
+
+    fn measured_names(engine: &AnalyzerEngine) -> Vec<String> {
+        let mut names: Vec<String> = engine
+            .snapshot(9_000)
+            .meter_players
+            .into_iter()
+            .map(|p| p.name)
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn stops_measuring_the_group_once_the_player_left_it() {
+        let leaves = [
+            AlbionTelemetryEvent::PartyPlayerLeft {
+                party_object_id: 900,
+                user_guid: Guid16([0xAA; 16]),
+            },
+            AlbionTelemetryEvent::PartyJoined {
+                party_object_id: 901,
+                members: vec![(Guid16([0xAA; 16]), "Aurelia".into())],
+            },
+        ];
+        for leave in leaves {
+            let mut engine = engine_with_group();
+            engine.ingest_telemetry_event(hit_by(202), 2_000);
+            assert_eq!(measured_names(&engine), ["Borin"]);
+
+            engine.ingest_telemetry_event(leave, 3_000);
+            engine.reset_meter();
+            engine.ingest_telemetry_event(hit_by(202), 4_000);
+            engine.ingest_telemetry_event(hit_by(101), 4_100);
+            engine.ingest_telemetry_event(
+                AlbionTelemetryEvent::OtherGrabbedLoot {
+                    object_id: 8001,
+                    looted_from_name: "@MOB_UNDEAD".into(),
+                    looted_by_name: "Borin".into(),
+                    is_silver: false,
+                    item_index: 1004,
+                    quantity: 1,
+                },
+                4_200,
+            );
+            assert_eq!(measured_names(&engine), ["Aurelia"]);
+            assert!(engine.snapshot(9_000).loot_log.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stranger_reusing_an_object_id_is_not_taken_for_the_player_or_the_group() {
+        for reused_id in [101, 202] {
+            let mut engine = engine_with_group();
+            engine.ingest_telemetry_event(seen(reused_id, 0xBB, "Stranger"), 2_000);
+            engine.ingest_telemetry_event(hit_by(reused_id), 2_100);
+            assert!(measured_names(&engine).is_empty());
+            assert_eq!(engine.snapshot(9_000).local_player.username, "Aurelia");
+        }
+
+        // The displaced member is found again, with what was measured before, under a new id.
+        let mut engine = engine_with_group();
+        engine.ingest_telemetry_event(hit_by(202), 2_000);
+        engine.ingest_telemetry_event(seen(202, 0xBB, "Stranger"), 2_100);
+        engine.ingest_telemetry_event(seen(303, 0xCC, "Borin"), 2_200);
+        engine.ingest_telemetry_event(hit_by(303), 2_300);
+        engine.ingest_telemetry_event(hit_by(202), 2_400);
+        let snap = engine.snapshot(9_000);
+        assert_eq!(snap.meter_players.len(), 1);
+        assert_eq!(snap.meter_players[0].name, "Borin");
+        assert_eq!(snap.meter_players[0].damage, 200);
+    }
+
+    #[test]
+    fn hides_the_name_of_a_looted_player_outside_the_group() {
+        let mut engine = engine_with_group();
+        for (source, object_id) in [
+            ("Victim", 1),
+            ("OtherVictim", 2),
+            ("Borin", 3),
+            ("@MOB_UNDEAD", 4),
+        ] {
+            engine.ingest_telemetry_event(
+                AlbionTelemetryEvent::OtherGrabbedLoot {
+                    object_id,
+                    looted_from_name: source.into(),
+                    looted_by_name: "Aurelia".into(),
+                    is_silver: false,
+                    item_index: 1004,
+                    quantity: 1,
+                },
+                2_000,
+            );
+        }
+
+        let sources: Vec<String> = engine
+            .snapshot(9_000)
+            .loot_log
+            .into_iter()
+            .map(|l| l.looted_from)
+            .collect();
+        assert_eq!(
+            sources,
+            ["@MOB_UNDEAD", "Borin", OUTSIDE_GROUP, OUTSIDE_GROUP]
+        );
+        let history = serde_json::to_string(&engine.export_history()).unwrap();
+        assert!(!history.contains("Victim"));
+        assert!(!engine.export_loot_csv().contains("Victim"));
     }
 
     #[test]
