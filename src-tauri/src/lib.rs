@@ -17,6 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
+/// Only what never changes number. Items and spells move with each game patch: until the player
+/// downloads the full catalogue, they are shown by number rather than under a wrong name.
 const CATALOG_JSON: &str = include_str!("../../data/catalog.json");
 const RECIPES_JSON: &str = include_str!("../../data/recipes.json");
 /// Name of the history in the messages about failed writes.

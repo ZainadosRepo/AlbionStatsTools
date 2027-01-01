@@ -35,11 +35,10 @@ function Notices({ status, snapshot }) {
         <${Notice} title=${status.title} text=${status.advice}>
           ${status.elevate && html`<${Button} icon="shield" label="Relancer en administrateur" onClick=${() => call("relaunch_as_admin")} />`}
         <//>`}
-      ${!status.title &&
-      !ui.catalogLater &&
+      ${!ui.catalogLater &&
       catalogIsPartial(snapshot) &&
       html`
-        <${Notice} title="Le catalogue est incomplet" text="Des objets, des sorts et des zones s'affichent sans leur nom." onDismiss=${() => update({ catalogLater: true })}>
+        <${Notice} title="Il manque le catalogue du jeu" text="Sans lui, les objets, les sorts et les zones s'affichent par leur numéro." onDismiss=${() => update({ catalogLater: true })}>
           <${CatalogButton} />
         <//>`}
     </div>`;

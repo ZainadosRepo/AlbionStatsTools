@@ -1710,7 +1710,8 @@ fn infer_slot_from_unique_name(unique_name: &str) -> String {
 mod tests {
     use super::*;
 
-    const EMBEDDED: &str = include_str!("../../../data/catalog.json");
+    /// Made-up numbers: they match the simulated packets, not the game.
+    const EMBEDDED: &str = include_str!("../testdata/catalog.json");
     const EMBEDDED_RECIPES: &str = include_str!("../../../data/recipes.json");
 
     #[test]

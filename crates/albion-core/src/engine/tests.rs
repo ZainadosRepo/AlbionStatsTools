@@ -2,7 +2,8 @@ use super::*;
 use crate::events::{encode_telemetry_event_to_photon, EffectOrigin, EffectType};
 use crate::photon::{build_photon_fragmented_packets, build_photon_udp_packet};
 
-const EMBEDDED: &str = include_str!("../../../../data/catalog.json");
+/// Made-up numbers: they match the simulated packets, not the game.
+const EMBEDDED: &str = include_str!("../../testdata/catalog.json");
 
 #[test]
 fn wire_simulation_computes_damage_heal_overheal_fame_and_loot() {

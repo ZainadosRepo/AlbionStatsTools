@@ -54,13 +54,13 @@ Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur 
 **Donjons, récolte et butin**
 - Instances détectées à l'entrée : durée, renommée, silver, coffres et feux follets.
 - Récolte par ressource, avec le rendement de base, le bonus de récolteur et le bonus Premium.
-- Équipement du groupe et butin ramassé, à copier au format CSV.
+- Équipement du groupe et butin ramassé, à exporter en CSV.
 
 **Économie**
 - Prix du marché dans les sept villes (Caerleon, les cités royales et Brecilien), d'après [Albion Online Data Project](https://www.albion-online-data.com/).
 - Calculateur d'artisanat : retour de ressources, taxe de station, taxes du marché et marge. Les matériaux sont cotés d'après la recette ; un coût inconnu reste à saisir, et aucune marge ne s'affiche avant.
 
-L'application est livrée avec un catalogue réduit, d'une soixantaine d'objets. Pour nommer tous les objets, les sorts et les zones, téléchargez le catalogue complet (45 Mo) : un message le propose, et le bouton reste dans les **Réglages**. Rien n'est téléchargé sans votre accord.
+Les numéros des objets et des sorts changent avec les mises à jour du jeu : l'application est donc livrée sans leurs noms, et les affiche par numéro. Un message propose de télécharger le catalogue du jeu (45 Mo) au premier lancement ; le bouton reste dans les **Réglages**, pour le reprendre après une mise à jour. Rien n'est téléchargé sans votre accord.
 
 ## Ce que l'application lit, et le risque
 

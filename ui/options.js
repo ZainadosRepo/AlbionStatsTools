@@ -20,7 +20,7 @@ const DELAYS = [
   ["5000", "Toutes les 5 secondes"],
 ];
 
-// Below this, items, spells and zones show up without a name.
+// Below this, items, spells and zones show up by number.
 export const catalogIsPartial = (s) => s.catalogClusterCount < 100 || s.catalogSpellCount < 200 || s.catalogWeaponSpellCount < 100;
 
 async function downloadCatalog() {
