@@ -2,7 +2,7 @@
 //! - Windows: native Npcap NDIS capture first (Ethernet/VLAN/PPPoE/IPv4/IPv6 + IPv4 fragments),
 //!   falling back to multi-interface Winsock2 raw sockets (IPv4 `SIO_RCVALL` + IPv6 `IPPROTO_UDP`)
 //! - macOS: passive BPF capture via `/usr/sbin/tcpdump` when `/dev/bpf*` access is available
-//! - All platforms: local loopback relay listener on `127.0.0.1:50560`.
+//! - Debug builds only: loopback relay on `127.0.0.1:50560` to replay recorded packets.
 
 use albion_core::engine::AnalyzerEngine;
 use albion_core::photon::{
@@ -10,9 +10,11 @@ use albion_core::photon::{
     OwnedUdpDatagram, UdpDatagramSlice,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(debug_assertions)]
+use std::net::SocketAddr;
+use std::net::UdpSocket;
 #[cfg(any(target_os = "windows", test))]
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::net::{SocketAddr, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -442,31 +444,10 @@ pub fn start_background_capture(
     engine: Arc<Mutex<AnalyzerEngine>>,
     status: Arc<Mutex<CaptureStatus>>,
 ) {
-    // 1. Local UDP relay socket (127.0.0.1:50560) for non-elevated packet injection / testing
-    let engine_relay = Arc::clone(&engine);
-    let status_relay = Arc::clone(&status);
-    std::thread::Builder::new()
-        .name("photon-udp-relay".into())
-        .spawn(move || {
-            let Ok(sock) = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 50560))) else {
-                return;
-            };
-            let mut buf = vec![0u8; 65_535];
-            while let Ok((len, _peer)) = sock.recv_from(&mut buf) {
-                let slice = &buf[..len];
-                if looks_like_photon(slice) {
-                    if let Ok(mut st) = status_relay.lock() {
-                        st.raw_datagrams_seen += 1;
-                    }
-                    if let Ok(mut eng) = engine_relay.lock() {
-                        eng.ingest_udp_payload(slice, now_unix_ms());
-                    }
-                }
-            }
-        })
-        .ok();
+    // Any local program can write to this port: never open it in a shipped build.
+    #[cfg(debug_assertions)]
+    start_replay_relay(Arc::clone(&engine), Arc::clone(&status));
 
-    // 2. Windows multi-interface raw socket (`SIO_RCVALL`) supervisor
     #[cfg(target_os = "windows")]
     {
         std::thread::Builder::new()
@@ -475,7 +456,7 @@ pub fn start_background_capture(
             .ok();
     }
 
-    // 3. macOS passive BPF capture via `/usr/sbin/tcpdump` (falls back cleanly to standby)
+    // macOS passive BPF capture via `/usr/sbin/tcpdump` (falls back cleanly to standby)
     #[cfg(target_os = "macos")]
     {
         std::thread::Builder::new()
@@ -488,11 +469,35 @@ pub fn start_background_capture(
     {
         if let Ok(mut st) = status.lock() {
             st.mode = "standby".into();
-            st.bind_address = "127.0.0.1:50560".into();
-            st.detail = "Mode veille actif (relais UDP local 127.0.0.1:50560)".into();
+            st.bind_address = String::new();
+            st.detail = "Capture non disponible sur ce système".into();
             st.needs_elevation = false;
         }
     }
+}
+
+#[cfg(debug_assertions)]
+fn start_replay_relay(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<CaptureStatus>>) {
+    std::thread::Builder::new()
+        .name("photon-udp-relay".into())
+        .spawn(move || {
+            let Ok(sock) = UdpSocket::bind(SocketAddr::from(([127, 0, 0, 1], 50560))) else {
+                return;
+            };
+            let mut buf = vec![0u8; 65_535];
+            while let Ok((len, _peer)) = sock.recv_from(&mut buf) {
+                let slice = &buf[..len];
+                if looks_like_photon(slice) {
+                    if let Ok(mut st) = status.lock() {
+                        st.raw_datagrams_seen += 1;
+                    }
+                    if let Ok(mut eng) = engine.lock() {
+                        eng.ingest_udp_payload(slice, now_unix_ms());
+                    }
+                }
+            }
+        })
+        .ok();
 }
 
 #[cfg(target_os = "macos")]
@@ -502,9 +507,8 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
 
     if let Ok(mut st) = status.lock() {
         st.mode = "standby".into();
-        st.bind_address = "127.0.0.1:50560".into();
-        st.detail =
-            "Mode veille macOS (relais UDP 127.0.0.1:50560 + vérification BPF Photon…)".into();
+        st.bind_address = String::new();
+        st.detail = "Vérification de l'accès BPF…".into();
         st.needs_elevation = false;
     }
 
@@ -568,13 +572,16 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
     let _ = child.wait();
     if let Ok(mut st) = status.lock() {
         st.mode = "standby".into();
-        st.bind_address = "127.0.0.1:50560".into();
-        st.detail = "Mode veille macOS (relais UDP 127.0.0.1:50560 — installez ChmodBPF pour la capture directe)".into();
+        st.bind_address = String::new();
+        st.detail = "Mode veille macOS : installez ChmodBPF pour la capture directe".into();
     }
 }
 
 #[cfg(target_os = "windows")]
 mod npcap {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    use std::path::PathBuf;
     use std::sync::Arc;
 
     #[repr(C)]
@@ -651,35 +658,42 @@ mod npcap {
     unsafe impl Send for NpcapLib {}
     unsafe impl Sync for NpcapLib {}
 
+    const LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR: u32 = 0x0000_0100;
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
     #[link(name = "kernel32")]
     extern "system" {
-        fn LoadLibraryA(lpLibFileName: *const i8) -> usize;
+        fn LoadLibraryExW(lpLibFileName: *const u16, hFile: usize, dwFlags: u32) -> usize;
         fn GetProcAddress(hModule: usize, lpProcName: *const i8) -> *const core::ffi::c_void;
-        fn SetDllDirectoryA(lpPathName: *const i8) -> i32;
+        fn GetSystemDirectoryW(lpBuffer: *mut u16, uSize: u32) -> u32;
+    }
+
+    fn system_directory() -> Option<PathBuf> {
+        let mut buf = [0u16; 260];
+        // SAFETY: The buffer outlives the call and its length is passed along.
+        let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        (len > 0 && len < buf.len()).then(|| PathBuf::from(OsString::from_wide(&buf[..len])))
+    }
+
+    /// Loads a system DLL by full path. The app's own folder is writable without admin rights and
+    /// the app can run elevated, so neither the DLL nor its dependencies may be searched there.
+    pub(super) fn load_system_dll(relative: &str) -> Option<usize> {
+        let path = system_directory()?.join(relative);
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: Null-terminated UTF-16 path that outlives the call.
+        let handle = unsafe {
+            LoadLibraryExW(
+                wide.as_ptr(),
+                0,
+                LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+            )
+        };
+        (handle != 0).then_some(handle)
     }
 
     pub fn try_load_npcap() -> Option<Arc<NpcapLib>> {
-        unsafe {
-            let _ = SetDllDirectoryA(c"C:\\Windows\\System32\\Npcap".as_ptr());
-        }
-
-        let candidates = [
-            c"wpcap.dll".as_ptr(),
-            c"C:\\Windows\\System32\\Npcap\\wpcap.dll".as_ptr(),
-            c"C:\\Windows\\SysWOW64\\Npcap\\wpcap.dll".as_ptr(),
-        ];
-
-        let mut h = 0;
-        for path in candidates {
-            h = unsafe { LoadLibraryA(path) };
-            if h != 0 {
-                break;
-            }
-        }
-
-        if h == 0 {
-            return None;
-        }
+        // The second path is where Npcap's "WinPcap API-compatible Mode" installs.
+        let h = load_system_dll("Npcap\\wpcap.dll").or_else(|| load_system_dll("wpcap.dll"))?;
 
         unsafe {
             macro_rules! resolve {
@@ -781,7 +795,7 @@ fn start_npcap_capture(
             if is_non_loopback && is_up == want_up {
                 let mut open_err = [0i8; 256];
                 let raw_handle =
-                    unsafe { (lib.pcap_open_live)(dev.name, 65_535, 1, 20, open_err.as_mut_ptr()) };
+                    unsafe { (lib.pcap_open_live)(dev.name, 65_535, 0, 20, open_err.as_mut_ptr()) };
                 if !raw_handle.is_null() {
                     let apply_filter = |expr: &CStr| -> bool {
                         let mut bpf = BpfProgram {
@@ -800,9 +814,11 @@ fn start_npcap_capture(
                         }
                     };
 
-                    // Tier 1 -> Tier 2 BPF -> Tier 3 unfiltered user-space filtering
-                    if !apply_filter(bpf_primary) {
-                        let _ = apply_filter(bpf_fallback);
+                    // An unfiltered handle would read traffic that has nothing to do with the game.
+                    if !apply_filter(bpf_primary) && !apply_filter(bpf_fallback) {
+                        unsafe { (lib.pcap_close)(raw_handle) };
+                        curr = dev.next;
+                        continue;
                     }
 
                     let handle = SendPcapHandle(raw_handle);
@@ -910,9 +926,8 @@ fn windows_raw_supervisor(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
                 if let Ok(mut st) = status.lock() {
                     if st.mode != "npcap" {
                         st.mode = "standby".into();
-                        st.bind_address = "127.0.0.1:50560".into();
-                        st.detail =
-                            "Aucune interface réseau active détectée — mode veille prêt".into();
+                        st.bind_address = String::new();
+                        st.detail = "Aucune interface réseau active détectée".into();
                         st.needs_elevation = false;
                     }
                 }
@@ -1004,7 +1019,8 @@ mod ws2 {
     pub const IP_HDRINCL: i32 = 2;
     pub const SIO_RCVALL: u32 = 0x9800_0001;
     pub const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
-    pub const RCVALL_ON: u32 = 1;
+    /// Every packet this machine receives or sends, without promiscuous mode (`RCVALL_ON`).
+    pub const RCVALL_IPLEVEL: u32 = 3;
     pub const INVALID_SOCKET: usize = usize::MAX;
 
     #[link(name = "ws2_32")]
@@ -1051,7 +1067,7 @@ fn windows_raw_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
-                    st.bind_address = format!("{local_ip}:5056");
+                    st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!(
                         "Mode standard non-administrateur (code Winsock {code}) — installez Npcap ou cliquez sur « Activer Capture Admin »"
                     );
@@ -1079,7 +1095,7 @@ fn windows_raw_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
-                    st.bind_address = format!("{local_ip}:5056");
+                    st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!("Bind raw socket refusé (code {code}) — mode veille actif");
                     st.needs_elevation = true;
                 }
@@ -1096,7 +1112,7 @@ fn windows_raw_interface_loop(
             4,
         );
 
-        let in_val: u32 = ws2::RCVALL_ON;
+        let in_val: u32 = ws2::RCVALL_IPLEVEL;
         let mut out_val: u32 = 0;
         let mut bytes_ret: u32 = 0;
         let ioctl_res = ws2::WSAIoctl(
@@ -1117,7 +1133,7 @@ fn windows_raw_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
-                    st.bind_address = format!("{local_ip}:5056");
+                    st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!(
                         "SIO_RCVALL requiert les droits Administrateur (code {code}) — cliquez sur « Activer Capture Admin » ou installez Npcap"
                     );
@@ -1146,10 +1162,9 @@ fn windows_raw_interface_loop(
         if let Ok(mut st) = status.lock() {
             if st.mode != "npcap" {
                 st.mode = "rawSocket".into();
-                st.bind_address = format!("{local_ip}:5056");
-                st.detail = format!(
-                    "Capture directe Photon multi-interfaces active sur {local_ip} (UDP 5055-5060/4530-4540)"
-                );
+                st.bind_address = "sockets bruts IPv4".into();
+                st.detail =
+                    "Capture par sockets bruts IPv4 active (UDP 5055-5060/4530-4540)".into();
                 st.needs_elevation = false;
             }
         }
@@ -1213,7 +1228,7 @@ fn windows_raw_v6_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode == "initializing" {
                     st.mode = "standby".into();
-                    st.bind_address = format!("[{local_ip}]:5056");
+                    st.bind_address = "sockets bruts IPv6".into();
                     st.detail = format!(
                         "Mode standard non-administrateur IPv6 (code Winsock {code}) — installez Npcap ou cliquez sur « Activer Capture Admin »"
                     );
@@ -1244,10 +1259,9 @@ fn windows_raw_v6_interface_loop(
         if let Ok(mut st) = status.lock() {
             if st.mode != "npcap" && st.mode != "rawSocket" {
                 st.mode = "rawSocket".into();
-                st.bind_address = format!("[{local_ip}]:5056");
-                st.detail = format!(
-                    "Capture directe Photon IPv6 active sur [{local_ip}] (UDP 5055-5060/4530-4540)"
-                );
+                st.bind_address = "sockets bruts IPv6".into();
+                st.detail =
+                    "Capture par sockets bruts IPv6 active (UDP 5055-5060/4530-4540)".into();
                 st.needs_elevation = false;
             }
         }
@@ -1322,6 +1336,52 @@ mod tests {
         let udp = find_ipv4_udp_in_frame(&decoded).unwrap();
         assert_eq!(udp.src_port, 5056);
         assert_eq!(udp.payload, &payload);
+    }
+
+    /// A DLL dropped next to the executable, where a per-user install is writable, must not load.
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn ignores_pcap_dlls_planted_next_to_the_executable() {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetModuleHandleW(lpModuleName: *const u16) -> usize;
+            fn GetModuleFileNameW(hModule: usize, lpFilename: *mut u16, nSize: u32) -> u32;
+        }
+
+        let exe_dir = std::env::current_exe().unwrap();
+        let exe_dir = exe_dir.parent().unwrap();
+        let real_dll = std::path::Path::new(&std::env::var_os("SystemRoot").unwrap())
+            .join("System32")
+            .join("version.dll");
+        let planted = ["wpcap.dll", "Packet.dll"].map(|name| exe_dir.join(name));
+        for path in &planted {
+            std::fs::copy(&real_dll, path).unwrap();
+        }
+
+        let _ = npcap::try_load_npcap();
+
+        let loaded_from = ["wpcap.dll", "Packet.dll"].map(|name| {
+            let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+            let mut buf = [0u16; 1024];
+            // SAFETY: Null-terminated name and a buffer passed with its length.
+            unsafe {
+                let module = GetModuleHandleW(wide.as_ptr());
+                if module == 0 {
+                    return None;
+                }
+                let len = GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32);
+                Some(std::path::PathBuf::from(String::from_utf16_lossy(
+                    &buf[..len as usize],
+                )))
+            }
+        });
+        for path in &planted {
+            let _ = std::fs::remove_file(path);
+        }
+        for path in loaded_from.into_iter().flatten() {
+            assert_ne!(path.parent(), Some(exe_dir), "loaded {}", path.display());
+        }
+        assert!(npcap::load_system_dll("version.dll").is_some());
     }
 
     #[test]

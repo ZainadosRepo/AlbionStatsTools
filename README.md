@@ -31,7 +31,7 @@ Dernière version : **[Releases › Latest](https://github.com/ZainadosRepo/Albi
 
 Au lancement, l'appli regarde sur GitHub si une version plus récente est publiée et propose de l'installer : **Installer** la télécharge, vérifie sa signature et redémarre l'appli ; **Plus tard** la reproposera au prochain lancement. Hors ligne, rien ne s'affiche. Les profils, sessions archivées et réglages sont conservés.
 
-Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur le disque, l'appli l'affiche à l'écran (l'écriture de l'historique est retentée automatiquement).
+Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur le disque, l'appli l'affiche à l'écran (l'écriture de l'historique est retentée automatiquement). Un historique illisible au démarrage n'est jamais écrasé : il est renommé en `session_history.json.bad` et l'appli repart d'un historique vide.
 
 ---
 
@@ -57,11 +57,15 @@ Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur 
   - Synchronisation automatique ou manuelle du catalogue complet depuis **ao-bin-dumps** (`items.json`, `world.json`, `spells.xml`, `items.xml`).
   - Calculateur de rendement de retour des ressources (`RRR = 1 - 1 / (1 + bonus / 100)`), frais de station par 100 points de nutrition, profit des journaux, taxes du marché (avec/sans Premium, vente directe ou ordre de vente) et marge nette par lot.
   - Interrogation directe des serveurs **Albion Data Project** (`Europe`, `Amériques`, `Asie`) et détection des écarts d'arbitrage entre cités.
-- **🪟 Fenêtre Séparée & Conformité SBI (Sandbox Interactive)**
-  - **Lecture passive externe uniquement** : aucune injection mémoire/DLL ni modification des fichiers du client de jeu.
-  - **Aucun overlay intrusif en jeu** : l'application s'exécute dans une fenêtre séparée opaque standard (idéale sur un second écran ou en tâche de fond, avec mode d'affichage **Compact** adaptatif), sans superposition *Always on Top* ni souris traversante.
-  - **Limitation stricte au groupe** : seules vos propres statistiques et celles des membres de votre groupe sont mesurées et affichées (aucune donnée ni inspection sur les joueurs tiers ou ennemis, aucun radar d'entités).
-  - **Zéro automatisation** : aucune macro, action automatique ni alerte tactique en combat.
+
+## Ce que l'application lit, et le risque
+
+Albion Stats **n'est ni approuvé ni soutenu par Sandbox Interactive**, l'éditeur d'Albion Online. Aucun accord officiel n'autorise les compteurs de dégâts, et les conditions d'utilisation du jeu peuvent changer : l'utiliser se fait à vos risques, sanction du compte comprise.
+
+- **Lecture seule** : l'application lit une copie des paquets que le jeu reçoit et envoie sur cette machine. Elle n'envoie rien au jeu, ne lit pas sa mémoire, ne modifie pas ses fichiers et n'automatise aucune action.
+- **Vous et votre groupe seulement** : rien n'est compté tant que votre personnage n'est pas identifié, et les joueurs hors du groupe ne sont ni mesurés ni affichés.
+- **Aucun overlay** : l'application reste dans sa propre fenêtre, jamais par-dessus le jeu.
+- **Cette machine seulement** : la carte réseau n'est pas placée en mode promiscuous, le trafic des autres appareils du réseau n'est pas capté.
 
 ---
 
@@ -87,6 +91,8 @@ node --test "tests/ui/*.test.js"
 ```
 
 ### Capture réseau sous Windows
-1. **Méthode recommandée (Npcap)** : installez [Npcap](https://npcap.com/) avec l'option *Install Npcap in WinPcap API-compatible Mode* — la capture fonctionne automatiquement sans exécuter l'application en Administrateur.
-2. **Sans Npcap** : cliquez sur **Activer Capture Admin** dans la barre supérieure pour relancer avec élévation UAC et activer l'écoute passive multi-interfaces via sockets bruts (`SIO_RCVALL` / `IPPROTO_UDP`).
-3. **Mode veille** : sans Npcap ni droits Administrateur, l'application écoute en veille sur le relais UDP local `127.0.0.1:50560`.
+1. **Méthode recommandée (Npcap)** : installez [Npcap](https://npcap.com/), la capture fonctionne alors sans exécuter l'application en administrateur. L'application ne charge Npcap que depuis le dossier système de Windows.
+2. **Sans Npcap** : **Activer Capture Admin**, dans la barre supérieure, relance toute l'application avec les droits administrateur pour écouter par sockets bruts. À réserver aux cas où Npcap ne peut pas être installé : un programme lancé en administrateur a tous les droits sur la machine.
+3. **Sans Npcap ni droits administrateur**, l'application reste en veille et ne capte rien.
+
+Les builds de développement (`cargo tauri dev`) ouvrent en plus un port local `127.0.0.1:50560` pour rejouer des paquets enregistrés. Les versions publiées ne l'ouvrent pas.

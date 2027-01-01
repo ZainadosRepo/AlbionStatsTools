@@ -968,10 +968,7 @@ impl AnalyzerEngine {
                 in_active_combat,
                 in_passive_combat,
             } => {
-                if self.local_player.object_id == 0 && object_id != 0 {
-                    self.adopt_local_object_id(object_id);
-                }
-                if object_id == self.local_player.object_id {
+                if object_id != 0 && object_id == self.local_player.object_id {
                     let was_in_combat = self.local_player.in_combat;
                     let now_in_combat = in_active_combat || in_passive_combat;
                     self.local_player.in_combat = now_in_combat;
@@ -995,9 +992,6 @@ impl AnalyzerEngine {
                 satchel_fame,
                 ..
             } => {
-                if self.local_player.object_id == 0 && object_id != 0 {
-                    self.adopt_local_object_id(object_id);
-                }
                 if self.is_local_object(object_id) {
                     let gained = fame_with_zone_multiplier.as_f64().max(0.0);
                     self.session.fame += gained;
@@ -1025,9 +1019,6 @@ impl AnalyzerEngine {
                 cluster_tax,
                 ..
             } => {
-                if self.local_player.object_id == 0 && object_id != 0 {
-                    self.adopt_local_object_id(object_id);
-                }
                 if self.is_local_object(object_id) {
                     let pre = yield_pre_tax.as_f64().max(0.0);
                     let g_tax = guild_tax.as_f64().max(0.0);
@@ -1055,13 +1046,13 @@ impl AnalyzerEngine {
                 object_id,
                 current_player_silver,
             } => {
-                if self.local_player.object_id == 0 && object_id != 0 {
-                    self.adopt_local_object_id(object_id);
-                } else if self.awaiting_cluster_respawn
-                    && object_id != 0
-                    && object_id != self.local_player.object_id
+                // The server only sends a wallet to its owner, unlike fame, silver, harvest or
+                // combat events, which also arrive for the players nearby.
+                if object_id != 0
+                    && (self.local_player.object_id == 0
+                        || (self.awaiting_cluster_respawn
+                            && object_id != self.local_player.object_id))
                 {
-                    // UpdateMoney is a private server->self wallet packet; safe signal for new cluster ID
                     self.migrate_local_player_id(object_id);
                 }
                 if self.is_local_object(object_id) {
@@ -1208,9 +1199,6 @@ impl AnalyzerEngine {
                 premium_bonus_amount,
                 ..
             } => {
-                if self.local_player.object_id == 0 && user_object_id != 0 {
-                    self.adopt_local_object_id(user_object_id);
-                }
                 if self.is_local_object(user_object_id) {
                     self.handle_harvest(
                         item_id,
@@ -1509,10 +1497,6 @@ impl AnalyzerEngine {
         self.sync_live_combat_entity(new_object_id);
     }
 
-    fn adopt_local_object_id(&mut self, object_id: i64) {
-        self.migrate_local_player_id(object_id);
-    }
-
     fn prune_stale_pending_equipment(&mut self, now_ms: u64) {
         self.pending_equipment
             .retain(|_, (_, _, ts)| now_ms.saturating_sub(*ts) <= 30_000);
@@ -1680,15 +1664,11 @@ impl AnalyzerEngine {
 
     #[inline]
     fn is_local_object(&self, object_id: i64) -> bool {
-        self.local_player.object_id == 0
-            || object_id == 0
-            || object_id == self.local_player.object_id
+        self.local_player.object_id != 0
+            && (object_id == 0 || object_id == self.local_player.object_id)
     }
 
     fn is_party_or_self_looter(&self, name: &str) -> bool {
-        if self.local_player.object_id == 0 && self.party_guids.is_empty() {
-            return true;
-        }
         if name.is_empty() {
             return false;
         }
@@ -1766,7 +1746,7 @@ impl AnalyzerEngine {
         self.last_player_health
             .insert(tick.affected_object_id, tick.new_health_value);
 
-        let mut causer_in_party = self
+        let causer_in_party = self
             .entities
             .get(&tick.causer_id)
             .map(|e| e.is_party || e.is_self)
@@ -1778,15 +1758,7 @@ impl AnalyzerEngine {
             .unwrap_or(false);
 
         if !causer_in_party && !affected_in_party {
-            if self.local_player.object_id == 0
-                && tick.causer_id != 0
-                && self.party_guids.is_empty()
-            {
-                self.adopt_local_object_id(tick.causer_id);
-                causer_in_party = true;
-            } else {
-                return;
-            }
+            return;
         }
 
         self.combat_start_ms = Some(self.combat_start_ms.map_or(now_ms, |s| s.min(now_ms)));
@@ -3925,10 +3897,78 @@ mod tests {
         assert_eq!(snap.mail_notifications.len(), 1);
     }
 
+    /// `panic = "abort"` turns any parser panic into a crash that one bad datagram can trigger.
+    #[test]
+    fn survives_random_and_damaged_datagrams() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let messages: Vec<crate::photon::PhotonMessage> = {
+            use crate::photon::PhotonMessage;
+            use crate::protocol16::{EventDataPayload, ParameterTable, Protocol16Value};
+            [1i16, 6, 27, 29, 46, 61, 82, 90, 200, 256, 500]
+                .into_iter()
+                .map(|code| {
+                    let mut parameters = ParameterTable::new();
+                    parameters.insert(0, Protocol16Value::Long(101));
+                    parameters.insert(1, Protocol16Value::String("Aurelia".into()));
+                    parameters.insert(2, Protocol16Value::ByteArray(vec![7; 16]));
+                    parameters.insert(252, Protocol16Value::Short(code));
+                    PhotonMessage::EventData(EventDataPayload {
+                        code: 1,
+                        parameters,
+                    })
+                })
+                .collect()
+        };
+        let valid = [
+            // No CRC: a damaged packet would be rejected before reaching the parsers.
+            build_photon_udp_packet(&messages, false, false, 7),
+            build_photon_udp_packet(&messages[..3], false, true, 8),
+        ];
+
+        let mut engine = AnalyzerEngine::new(Catalog::from_json_str(EMBEDDED).unwrap(), 1_000);
+        for round in 0..40_000u64 {
+            let datagram = if round % 4 == 0 {
+                (0..next() % 300).map(|_| next() as u8).collect()
+            } else {
+                let mut bytes = valid[(round % 2) as usize].clone();
+                for _ in 0..1 + next() % 6 {
+                    let at = next() as usize % bytes.len();
+                    bytes[at] = match next() % 3 {
+                        0 => 0xFF,
+                        1 => 0x00,
+                        _ => next() as u8,
+                    };
+                }
+                if next() % 3 == 0 {
+                    bytes.truncate(next() as usize % (bytes.len() + 1));
+                }
+                bytes
+            };
+            engine.ingest_udp_payload(&datagram, 1_000 + round);
+            let _ = crate::protocol16::Protocol16Reader::new(&datagram).read_event_data(0);
+            let _ = crate::protocol18::Protocol18Reader::new(&datagram).read_event_data(0);
+        }
+        let _ = engine.snapshot(50_000);
+    }
+
     #[test]
     fn deduplicates_identical_loot_events_within_two_seconds() {
         let catalog = Catalog::from_json_str(EMBEDDED).unwrap();
         let mut engine = AnalyzerEngine::new(catalog, 10_000);
+        engine.ingest_telemetry_event(
+            AlbionTelemetryEvent::PartyPlayerJoined {
+                party_object_id: 900,
+                user_guid: Guid16([0x21; 16]),
+                username: "Aurelia".into(),
+            },
+            10_100,
+        );
 
         let ev = AlbionTelemetryEvent::OtherGrabbedLoot {
             object_id: 50,
@@ -4193,6 +4233,74 @@ mod tests {
     }
 
     #[test]
+    fn records_nobody_until_the_local_player_is_known() {
+        let mut engine = AnalyzerEngine::new(Catalog::from_json_str(EMBEDDED).unwrap(), 1_000);
+
+        let nearby_player_events = [
+            AlbionTelemetryEvent::InCombatStateUpdate {
+                object_id: 999,
+                in_active_combat: true,
+                in_passive_combat: false,
+            },
+            AlbionTelemetryEvent::HealthUpdate(HealthTick {
+                affected_object_id: 5000,
+                timestamp: 1,
+                health_change: -1_500.0,
+                new_health_value: 3_500.0,
+                effect_type: EffectType::Physical,
+                effect_origin: EffectOrigin::Direct,
+                causer_id: 999,
+                causing_spell_index: 2404,
+            }),
+            AlbionTelemetryEvent::HarvestFinished {
+                user_object_id: 999,
+                harvest_object_id: 9001,
+                item_id: 4011,
+                standard_amount: 4,
+                collector_bonus_amount: 1,
+                premium_bonus_amount: 1,
+            },
+            AlbionTelemetryEvent::TakeSilver {
+                object_id: 999,
+                target_entity_id: 5000,
+                yield_pre_tax: FixPoint::from_f64(25_000.0),
+                guild_tax: FixPoint::from_f64(0.0),
+                cluster_tax: FixPoint::from_f64(0.0),
+                is_premium_bonus: false,
+            },
+            AlbionTelemetryEvent::UpdateFame {
+                object_id: 999,
+                total_player_fame: FixPoint::from_f64(100_000.0),
+                fame_with_zone_multiplier: FixPoint::from_f64(15_000.0),
+                zone_fame: FixPoint::from_f64(10_000.0),
+                is_premium_bonus: false,
+                satchel_fame: FixPoint::from_f64(0.0),
+                bonus_factor: 1.0,
+            },
+            AlbionTelemetryEvent::OtherGrabbedLoot {
+                object_id: 8001,
+                looted_from_name: "Coffre".into(),
+                looted_by_name: "GankerX".into(),
+                is_silver: false,
+                item_index: 1004,
+                quantity: 1,
+            },
+        ];
+        for event in nearby_player_events {
+            engine.ingest_telemetry_event(event, 1_100);
+        }
+
+        let snap = engine.snapshot(1_200);
+        assert_eq!(snap.local_player.object_id, 0);
+        assert!(snap.meter_players.is_empty());
+        assert!(snap.inspected_players.is_empty());
+        assert!(snap.gathering_log.is_empty());
+        assert!(snap.loot_log.is_empty());
+        assert_eq!(snap.session.fame, 0.0);
+        assert_eq!(snap.session.silver, 0.0);
+    }
+
+    #[test]
     fn purges_mock_and_session_data_and_infers_mid_session_character() {
         let catalog = Catalog::from_json_str(EMBEDDED).unwrap();
         let mut engine = AnalyzerEngine::new(catalog, 1_000);
@@ -4226,20 +4334,18 @@ mod tests {
         assert!(snap_empty.gathering_log.is_empty());
         assert!(snap_empty.loot_log.is_empty());
 
-        // 4. Mid-session character adoption without JoinResponse
+        // 4. App started mid-session: the wallet packet identifies the character
         let mut fresh = AnalyzerEngine::new(Catalog::from_json_str(EMBEDDED).unwrap(), 4_000);
         assert_eq!(fresh.local_player.object_id, 0);
         fresh.ingest_telemetry_event(
-            AlbionTelemetryEvent::InCombatStateUpdate {
+            AlbionTelemetryEvent::UpdateMoney {
                 object_id: 4242,
-                in_active_combat: true,
-                in_passive_combat: false,
+                current_player_silver: FixPoint::from_f64(51_000.0),
             },
             4_000,
         );
         assert_eq!(fresh.local_player.object_id, 4242);
 
-        // Combat tick from adopted causer is recorded
         fresh.ingest_telemetry_event(
             AlbionTelemetryEvent::HealthUpdate(HealthTick {
                 affected_object_id: 8888,
@@ -4257,24 +4363,6 @@ mod tests {
         assert_eq!(snap_combat.total_party_damage, 850);
         assert_eq!(snap_combat.meter_players.len(), 1);
         assert!(snap_combat.meter_players[0].is_self);
-
-        // Harvesting without prior JoinResponse adopts local character
-        let mut harvest_engine =
-            AnalyzerEngine::new(Catalog::from_json_str(EMBEDDED).unwrap(), 5_000);
-        assert_eq!(harvest_engine.local_player.object_id, 0);
-        harvest_engine.ingest_telemetry_event(
-            AlbionTelemetryEvent::HarvestFinished {
-                user_object_id: 5555,
-                harvest_object_id: 9999,
-                item_id: 4011, // Meteorite Ore T7.2
-                standard_amount: 3,
-                collector_bonus_amount: 0,
-                premium_bonus_amount: 1,
-            },
-            5_050,
-        );
-        assert_eq!(harvest_engine.local_player.object_id, 5555);
-        assert_eq!(harvest_engine.snapshot(5_100).gathering_totals.ore, 4);
     }
 
     #[test]
@@ -4748,6 +4836,14 @@ mod tests {
     fn records_scaled_silver_loot_without_ground_item_collision() {
         let catalog = Catalog::from_json_str(EMBEDDED).unwrap();
         let mut engine = AnalyzerEngine::new(catalog, 1_000);
+        engine.ingest_telemetry_event(
+            AlbionTelemetryEvent::PartyPlayerJoined {
+                party_object_id: 900,
+                user_guid: Guid16([0x21; 16]),
+                username: "Zainados".into(),
+            },
+            1_050,
+        );
 
         // Discovered item shares object_id=500 with a later Silver pickup
         engine.ingest_telemetry_event(

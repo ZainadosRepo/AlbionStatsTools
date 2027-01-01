@@ -432,11 +432,11 @@ const renderHeader = () => {
     } else if (totalPkts === 0) {
       badge.className = "status-badge status-listening";
       badge.innerHTML = `<span class="badge-dot"></span><span class="badge-text">${modeLabel} (Écoute)</span>`;
-      badge.title = `Capture active via ${cap.bindAddress} (${cap.mode})\n\n• Si Albion est ouvert, changez de zone ou attaquez un monstre pour générer du trafic.\n• Si aucun paquet n'apparaît après avoir bougé, lancez en mode Admin ou installez Npcap pour capturer directement au niveau de la carte réseau.`;
+      badge.title = `Capture active via ${cap.bindAddress} (${cap.mode})\n\n• Si Albion est ouvert, changez de zone ou attaquez un monstre pour générer du trafic.\n• Si aucun paquet n'apparaît après avoir bougé, installez Npcap.`;
     } else if (isStandby) {
       badge.className = "status-badge status-syncing";
       badge.innerHTML = `<span class="badge-dot"></span><span class="badge-text">${modeLabel} (${formatExactInt(totalPkts)} pkts)</span>`;
-      badge.title = `${formatExactInt(totalPkts)} paquets Photon capturés (${formatExactInt(totalEvents)} événements).\n\nEn attente de synchronisation du profil : changez de zone (portail / donjon) ou combattez un monstre pour initialiser votre personnage.`;
+      badge.title = `${formatExactInt(totalPkts)} paquets Photon capturés (${formatExactInt(totalEvents)} événements).\n\nEn attente de synchronisation du profil : changez de zone (portail / donjon) ou ramassez du silver pour que votre personnage soit reconnu.`;
     } else {
       badge.className = "status-badge status-live";
       badge.innerHTML = `<span class="badge-dot"></span><span class="badge-text">${modeLabel}</span>`;
@@ -480,7 +480,7 @@ const renderHeader = () => {
   const guildTag = lp.guildName ? ` [${lp.guildName}]` : "";
   const displayName = isStandby ? "En attente…" : `${rawName}${guildTag}`;
   const nameTitle = isStandby
-    ? "En attente de paquets Albion Online… Si le jeu est déjà ouvert, changez de zone ou combattez un monstre pour synchroniser votre personnage."
+    ? "En attente de paquets Albion Online… Si le jeu est déjà ouvert, changez de zone ou ramassez du silver pour que votre personnage soit reconnu."
     : displayName;
   const rawMap = String(lp.currentMapNameFr || "En attente…");
   const displayMap = rawMap.startsWith("En attente") ? "En attente…" : rawMap;
@@ -2305,11 +2305,13 @@ const computeStateSignature = (res) => {
   ].join(":");
 };
 
-const renderStorageError = (error) => {
+const renderStorageError = (error, loadWarnings = []) => {
   const banner = el("storage-banner");
   if (!banner) return;
-  banner.hidden = !error;
-  banner.textContent = error ? `Enregistrement impossible (${error})` : "";
+  const messages = [...loadWarnings];
+  if (error) messages.push(`Enregistrement impossible (${error})`);
+  banner.hidden = messages.length === 0;
+  banner.textContent = messages.join(" ");
 };
 
 const refreshState = async (force = false) => {
@@ -2317,7 +2319,7 @@ const refreshState = async (force = false) => {
   if (!res) return;
   const sig = computeStateSignature(res);
   latestState = res;
-  renderStorageError(res.storageError);
+  renderStorageError(res.storageError, res.loadWarnings);
   if (!force && sig === lastStateSignature) {
     return;
   }
