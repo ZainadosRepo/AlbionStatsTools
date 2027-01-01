@@ -182,7 +182,7 @@ fn delete_archived_session(
     Ok(deleted)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn calculate_crafting(input: CraftingSimulationInput) -> CraftingSimulationResult {
     simulate_crafting(&input)
 }
@@ -251,7 +251,7 @@ fn import_ao_bin_dumps(
     Ok(added)
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
     save_history(&app);
     capture::relaunch_as_admin()?;
@@ -346,12 +346,13 @@ fn read_cached_catalog(path: &Path) -> Result<Option<Catalog>, String> {
     }
 }
 
-#[tauri::command(async)]
+#[tauri::command]
 fn load_settings(app: AppHandle) -> Result<settings::LoadedSettings, String> {
     settings::load(&settings_path(&app)?)
 }
 
-#[tauri::command(async)]
+// On the main thread, like every command that is not `async`: two quick saves land in order.
+#[tauri::command]
 fn save_settings(app: AppHandle, settings: serde_json::Value) -> Result<(), String> {
     settings::save(&settings_path(&app)?, &settings)
 }
