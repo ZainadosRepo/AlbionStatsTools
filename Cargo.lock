@@ -30,6 +30,8 @@ name = "albion-stats"
 version = "0.7.2"
 dependencies = [
  "albion-core",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

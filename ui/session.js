@@ -6,7 +6,7 @@ import { Button, Empty, Figures, Icon, Live, Panel, Table, Tabs, classes, plural
 import { confirmErase } from "./dialogs.js";
 import { ItemImage } from "./images.js";
 import { formatDuration, formatExactInt, formatNumber, normalizeSessionRecord } from "./meter.js";
-import { change, redraw, toast, ui, update } from "./store.js";
+import { change, pick, redraw, toast, ui, update } from "./store.js";
 import { City, DungeonTable, GatheringTable, LootTable, SpellTable, gatheringFigures, silver } from "./tables.js";
 
 const ZONES = {
@@ -165,7 +165,7 @@ function Details({ rec }) {
 async function archive() {
   const archived = await change("archive_session", { label: null });
   if (archived) {
-    update({ session: archived.id });
+    update({ session: archived });
     toast(`Session enregistrée : ${archived.label}`);
   } else if (archived === null) toast("Rien à enregistrer pour le moment.");
 }
@@ -184,13 +184,16 @@ async function reset() {
 
 async function remove(rec) {
   const sure = await confirmErase("Supprimer cette session ?", `« ${rec.label} » et tous ses détails sont supprimés.`, "Supprimer");
-  if (sure && (await change("delete_archived_session", { id: rec.id }))) toast("Session supprimée.");
+  if (sure && (await change("delete_archived_session", { id: rec.id }))) {
+    update({ session: null });
+    toast("Session supprimée.");
+  }
 }
 
 function SessionEntry({ rec, selected }) {
   return html`
     <li>
-      <button type="button" class="session-entry" aria-pressed=${selected} onClick=${() => update({ session: rec.id })}>
+      <button type="button" class="session-entry" aria-pressed=${selected} onClick=${() => pick("session", "get_archived_session", rec.id)}>
         <span class="session-name"><strong>${rec.label}</strong>${rec.isLive && html`<${Live} />`}</span>
         <span class="muted">${rec.isLive ? "" : `${date(rec.endedAtMs)}, `}${formatDuration(rec.durationSeconds)}</span>
         <span>${formatNumber(rec.fame)} renommée, ${formatNumber(rec.silver)} silver</span>
@@ -199,7 +202,8 @@ function SessionEntry({ rec, selected }) {
 }
 
 export function Session({ snapshot }) {
-  const rec = normalizeSessionRecord(snapshot, ui.session);
+  const live = normalizeSessionRecord(snapshot);
+  const rec = ui.session ? normalizeSessionRecord(snapshot, ui.session) : live;
   const player = snapshot.localPlayer;
   const archived = snapshot.archivedSessions;
   const when = rec.isLive
@@ -226,7 +230,7 @@ export function Session({ snapshot }) {
     <div class="columns session">
       <${Panel} title="Sessions" note="${archived.length} ${plural(archived.length, "archivée")} sur 30">
         <ul class="session-list">
-          ${["live", ...archived.map((a) => a.id)].map((id) => html`<${SessionEntry} key=${id} rec=${normalizeSessionRecord(snapshot, id)} selected=${id === rec.id} />`)}
+          ${[live, ...archived].map((entry) => html`<${SessionEntry} key=${entry.id} rec=${entry} selected=${entry.id === rec.id} />`)}
         </ul>
       <//>
       <div class="stack">

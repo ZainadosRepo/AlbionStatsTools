@@ -4,9 +4,9 @@ import { html } from "./vendor/preact.js";
 import { Button, Check, Select } from "./controls.js";
 import { openDialog } from "./dialogs.js";
 import { forgetItems } from "./market.js";
-import { formatExactInt } from "./meter.js";
+import { formatExactInt, formatNumber } from "./meter.js";
 import { DEFAULT_CITIES } from "./settings.js";
-import { call, refresh, reportError, saveSettings, toast, ui, update } from "./store.js";
+import { change, saveSettings, toast, ui } from "./store.js";
 
 const COPY_STYLES = [
   ["compact", "Une ligne, cinq premiers"],
@@ -20,37 +20,21 @@ const DELAYS = [
   ["5000", "Toutes les 5 secondes"],
 ];
 
-const CATALOG = "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master";
-
 // Below this, items, spells and zones show up without a name.
 export const catalogIsPartial = (s) => s.catalogClusterCount < 100 || s.catalogSpellCount < 200 || s.catalogWeaponSpellCount < 100;
 
-export async function downloadCatalog() {
-  if (ui.downloadingCatalog) return;
-  update({ downloadingCatalog: true });
-  try {
-    const files = ["formatted/items.json", "formatted/world.json", "spells.xml", "items.xml"];
-    const [jsonText, worldJson, spellsXml, itemsXml] = await Promise.all(
-      files.map(async (file) => {
-        const answer = await fetch(`${CATALOG}/${file}`);
-        if (!answer.ok) throw new Error(`${file} : réponse ${answer.status}`);
-        return answer.text();
-      }),
-    );
-    const added = await call("import_ao_bin_dumps", { jsonText, worldJson, spellsXml, itemsXml });
-    if (added !== undefined) {
-      forgetItems();
-      await refresh();
-      toast("Catalogue à jour.");
-    }
-  } catch (error) {
-    reportError(`Catalogue non téléchargé : ${error.message ?? error}`);
-  } finally {
-    update({ downloadingCatalog: false });
-  }
+async function downloadCatalog() {
+  const done = await change("download_catalog");
+  if (done === undefined) return;
+  forgetItems();
+  toast("Catalogue à jour.");
 }
 
-export const CatalogButton = () => html`<${Button} icon="download" label=${ui.downloadingCatalog ? "Téléchargement…" : "Télécharger (45 Mo)"} disabled=${ui.downloadingCatalog} onClick=${downloadCatalog} />`;
+export function CatalogButton() {
+  const received = ui.state.catalogDownload;
+  const label = received === null ? "Télécharger (45 Mo)" : `${formatNumber(received / 1e6)} Mo reçus`;
+  return html`<${Button} icon="download" label=${label} disabled=${received !== null} onClick=${downloadCatalog} />`;
+}
 
 function Cities() {
   const { selectedCities } = ui.settings;

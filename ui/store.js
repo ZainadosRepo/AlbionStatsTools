@@ -9,9 +9,9 @@ export const ui = {
   state: null,
   settings: DEFAULT_SETTINGS,
   tab: "combat",
-  // Saved fight and session on display, or "live".
-  fight: "live",
-  session: "live",
+  // Saved fight and archived session on display, in full; null for the live ones.
+  fight: null,
+  session: null,
   section: "all",
   // Name of the player whose spells are on display.
   player: null,
@@ -22,7 +22,6 @@ export const ui = {
   error: null,
   maximized: false,
   catalogLater: false,
-  downloadingCatalog: false,
 };
 
 let draw = () => {};
@@ -89,6 +88,17 @@ export async function change(command, args) {
   if (result?.snapshot && latest) update({ state: result });
   else await refresh();
   return result;
+}
+
+const picks = {};
+
+// Shows the saved record `id` as `ui[key]`, or the live one. The state only lists the saved ones,
+// so the app is asked for it; the last pick wins.
+export async function pick(key, command, id) {
+  const asked = {};
+  picks[key] = asked;
+  const record = id === "live" ? null : await call(command, { id });
+  if (picks[key] === asked && record !== undefined) update({ [key]: record });
 }
 
 // Waits for each answer before the next wait, so the delay can change and calls never pile up.

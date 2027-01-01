@@ -5,7 +5,7 @@ import test from "node:test";
 const calls = [];
 const invoke = (command) => new Promise((resolve, reject) => calls.push({ command, resolve, reject }));
 globalThis.window = { __TAURI__: { core: { invoke } } };
-const { change, refresh, ui } = await import("../../ui/store.js");
+const { change, pick, refresh, ui } = await import("../../ui/store.js");
 
 const state = (name) => ({ snapshot: { name } });
 const shown = () => ui.state?.snapshot.name;
@@ -47,4 +47,20 @@ test("a failed command says why and changes nothing", async () => {
   assert.equal(await failed, undefined);
   assert.equal(ui.error, "verrou moteur indisponible");
   assert.equal(shown(), "fresh");
+});
+
+test("the last saved record picked is the one shown", async () => {
+  const first = pick("session", "get_archived_session", "a");
+  const second = pick("session", "get_archived_session", "b");
+  const [a, b] = calls.splice(0);
+  b.resolve({ id: "b" });
+  await second;
+  a.resolve({ id: "a" });
+  await first;
+  assert.equal(ui.session.id, "b");
+
+  const deleted = pick("session", "get_archived_session", "gone");
+  answer("get_archived_session", null);
+  await deleted;
+  assert.equal(ui.session, null);
 });

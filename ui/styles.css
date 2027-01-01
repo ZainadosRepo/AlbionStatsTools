@@ -226,12 +226,6 @@ main:focus {
 .character > * {
   overflow: hidden;
   text-overflow: ellipsis;
-  pointer-events: none;
-}
-
-.titlebar h1 > *,
-.status > * {
-  pointer-events: none;
 }
 
 .window-buttons {

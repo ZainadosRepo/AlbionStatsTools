@@ -1,4 +1,5 @@
 mod capture;
+mod catalog_download;
 mod settings;
 mod update;
 
@@ -13,7 +14,8 @@ use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tauri::{AppHandle, Manager, WindowEvent};
+use tauri::{AppHandle, Manager, WebviewWindow, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
 const CATALOG_JSON: &str = include_str!("../../data/catalog.json");
 const RECIPES_JSON: &str = include_str!("../../data/recipes.json");
@@ -28,6 +30,8 @@ struct AppState {
     history_write: Mutex<()>,
     /// Set when the saved history is still on disk but could not be read: writing would erase it.
     history_locked: AtomicBool,
+    /// Bytes of the catalogue received so far, while it downloads.
+    catalog_download: Mutex<Option<u64>>,
     /// Files that could not be read at startup.
     load_warnings: Mutex<Vec<String>>,
     /// Last failed write per data set, cleared by the next successful one.
@@ -42,6 +46,7 @@ struct FullStatusResponse {
     #[serde(rename = "storageError")]
     storage_error: Option<String>,
     load_warnings: Vec<String>,
+    catalog_download: Option<u64>,
 }
 
 fn lock_engine<'a>(
@@ -73,11 +78,13 @@ fn get_state(state: tauri::State<AppState>) -> Result<FullStatusResponse, String
         .lock()
         .map_err(|_| "verrou avertissements indisponible".to_string())?
         .clone();
+    let catalog_download = state.catalog_download.lock().ok().and_then(|d| *d);
     Ok(FullStatusResponse {
         snapshot,
         capture,
         storage_error,
         load_warnings,
+        catalog_download,
     })
 }
 
@@ -144,6 +151,14 @@ fn take_snapshot(
 }
 
 #[tauri::command(async)]
+fn get_snapshot(
+    state: tauri::State<AppState>,
+    id: String,
+) -> Result<Option<MeterSnapshot>, String> {
+    Ok(lock_engine(&state)?.meter_snapshot(&id).cloned())
+}
+
+#[tauri::command(async)]
 fn delete_snapshot(
     app: AppHandle,
     state: tauri::State<AppState>,
@@ -167,6 +182,14 @@ fn archive_session(
         save_history(&app);
     }
     Ok(archived)
+}
+
+#[tauri::command(async)]
+fn get_archived_session(
+    state: tauri::State<AppState>,
+    id: String,
+) -> Result<Option<ArchivedSession>, String> {
+    Ok(lock_engine(&state)?.archived_session(&id).cloned())
 }
 
 #[tauri::command(async)]
@@ -196,10 +219,27 @@ fn get_crafting_recipe(
     Ok(eng.catalog.recipe(&unique_name))
 }
 
+/// Resolves with false when the player closes the dialog. Never on the main thread, which has to
+/// draw that dialog.
 #[tauri::command(async)]
-fn export_loot_csv(state: tauri::State<AppState>) -> Result<String, String> {
-    let eng = lock_engine(&state)?;
-    Ok(eng.export_loot_csv())
+fn export_loot_csv(window: WebviewWindow, state: tauri::State<AppState>) -> Result<bool, String> {
+    let csv = lock_engine(&state)?.export_loot_csv();
+    let Some(file) = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_title("Exporter le butin")
+        .set_file_name("butin-albion.csv")
+        .add_filter("CSV", &["csv"])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    // The mark tells spreadsheets that accents are UTF-8.
+    std::fs::write(&path, format!("\u{feff}{csv}"))
+        .map_err(|e| format!("{} : {e}", path.display()))?;
+    Ok(true)
 }
 
 #[tauri::command(async)]
@@ -217,38 +257,48 @@ fn search_catalog_items(
         .collect())
 }
 
-#[tauri::command(async)]
-fn import_ao_bin_dumps(
-    app: AppHandle,
-    state: tauri::State<AppState>,
-    json_text: String,
-    world_json: Option<String>,
-    spells_xml: Option<String>,
-    items_xml: Option<String>,
-) -> Result<usize, String> {
-    let mut eng = lock_engine(&state)?;
-    let mut added = eng.catalog.merge_ao_bin_dumps_items(&json_text)?;
-    if let Some(w_json) = world_json {
-        if !w_json.trim().is_empty() {
-            added += eng.catalog.merge_ao_bin_dumps_world(&w_json)?;
-        }
+#[tauri::command]
+async fn download_catalog(app: AppHandle) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let progress =
+        || (state.catalog_download.lock()).map_err(|_| "verrou catalogue indisponible".to_string());
+    if progress()?.replace(0).is_some() {
+        return Err("Le catalogue est déjà en cours de téléchargement.".into());
     }
-    if let Some(s_xml) = spells_xml {
-        if !s_xml.trim().is_empty() {
-            added += eng.catalog.merge_ao_bin_dumps_spells_xml(&s_xml)?;
+    let downloaded = catalog_download::download(|size| {
+        if let Ok(Some(received)) = progress().as_deref_mut() {
+            *received += size as u64;
         }
-    }
-    if let Some(i_xml) = items_xml {
-        if !i_xml.trim().is_empty() {
-            added += eng.catalog.merge_ao_bin_dumps_items_xml(&i_xml)?;
+    })
+    .await;
+    let installed = match downloaded {
+        Ok(dumps) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || install_catalog(&app, &dumps))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
         }
+        Err(e) => Err(e),
+    };
+    *progress()? = None;
+    installed.map_err(|e| format!("Catalogue non mis à jour. {e}"))
+}
+
+/// Reads the files beside the engine, which keeps counting, then swaps the catalogue.
+fn install_catalog(app: &AppHandle, dumps: &catalog_download::Dumps) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let current = lock_engine(&state)?.catalog.clone();
+    let mut catalog = catalog_download::merge(current, dumps)?;
+    let _ = catalog.load_compact_recipes_json(RECIPES_JSON, false);
+    let cache = catalog.export_raw();
+    {
+        let mut eng = lock_engine(&state)?;
+        eng.catalog = catalog;
+        eng.refresh_catalog_bindings();
     }
-    let _ = eng.catalog.load_compact_recipes_json(RECIPES_JSON, false);
-    eng.refresh_catalog_bindings();
-    let written = catalog_cache_path(&app)
-        .and_then(|path| settings::save_data(&path, &eng.catalog.export_raw()));
-    record_write(&app, "catalogue", written);
-    Ok(added)
+    let written = catalog_cache_path(app).and_then(|path| settings::save_data(&path, &cache));
+    record_write(app, "catalogue", written);
+    Ok(())
 }
 
 #[tauri::command]
@@ -376,6 +426,7 @@ pub fn run() {
             capture_status,
             history_write: Mutex::new(()),
             history_locked: AtomicBool::new(true),
+            catalog_download: Mutex::default(),
             load_warnings: Mutex::default(),
             storage_errors: Mutex::default(),
         })
@@ -409,7 +460,7 @@ pub fn run() {
                         }
                         Err(e) => add_load_warning(
                             handle,
-                            format!("Catalogue en cache illisible ({e}) : synchronisez-le à nouveau."),
+                            format!("Catalogue en cache illisible ({e}) : téléchargez-le à nouveau depuis les réglages."),
                         ),
                     }
                 }
@@ -454,14 +505,16 @@ pub fn run() {
             clear_loot,
             clear_market_data,
             archive_session,
+            get_archived_session,
             delete_archived_session,
             take_snapshot,
+            get_snapshot,
             delete_snapshot,
             calculate_crafting,
             get_crafting_recipe,
             export_loot_csv,
             search_catalog_items,
-            import_ao_bin_dumps,
+            download_catalog,
             relaunch_as_admin,
             load_settings,
             save_settings

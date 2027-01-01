@@ -22,7 +22,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[serde(rename_all = "camelCase")]
 pub struct CaptureStatus {
     pub mode: String,
-    pub bind_address: String,
     pub detail: String,
     pub needs_elevation: bool,
 }
@@ -31,7 +30,6 @@ impl Default for CaptureStatus {
     fn default() -> Self {
         Self {
             mode: "initializing".into(),
-            bind_address: "0.0.0.0:5056".into(),
             detail: "Démarrage de la capture…".into(),
             needs_elevation: false,
         }
@@ -458,7 +456,6 @@ pub fn start_background_capture(
     {
         if let Ok(mut st) = status.lock() {
             st.mode = "standby".into();
-            st.bind_address = String::new();
             st.detail = "La capture n'existe que sous Windows et macOS.".into();
             st.needs_elevation = false;
         }
@@ -493,7 +490,6 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
 
     if let Ok(mut st) = status.lock() {
         st.mode = "standby".into();
-        st.bind_address = String::new();
         st.detail = "Vérification de l'accès au réseau…".into();
         st.needs_elevation = false;
     }
@@ -532,7 +528,6 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
             promoted_live = true;
             if let Ok(mut st) = status.lock() {
                 st.mode = "rawSocket".into();
-                st.bind_address = "any:5056".into();
                 st.detail = "Capture active avec BPF.".into();
             }
         }
@@ -555,7 +550,6 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
     let _ = child.wait();
     if let Ok(mut st) = status.lock() {
         st.mode = "standby".into();
-        st.bind_address = String::new();
         st.detail = "macOS refuse l'accès au réseau. Installez ChmodBPF, fourni avec Wireshark, puis relancez Albion Stats.".into();
     }
 }
@@ -827,7 +821,6 @@ fn start_npcap_capture(
     if opened_count > 0 {
         if let Ok(mut st) = status.lock() {
             st.mode = "npcap".into();
-            st.bind_address = format!("{opened_count} carte(s) Npcap");
             st.detail =
                 format!("Capture active avec Npcap, cartes réseau écoutées : {opened_count}.");
             st.needs_elevation = false;
@@ -901,7 +894,6 @@ fn windows_raw_supervisor(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
                 if let Ok(mut st) = status.lock() {
                     if st.mode != "npcap" {
                         st.mode = "standby".into();
-                        st.bind_address = String::new();
                         st.detail = "Aucune carte réseau connectée.".into();
                         st.needs_elevation = false;
                     }
@@ -1043,7 +1035,6 @@ fn windows_raw_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
-                    st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!(
                         "Windows refuse la capture sans droits administrateur (code {code})."
                     );
@@ -1071,7 +1062,6 @@ fn windows_raw_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
-                    st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!("Windows refuse d'écouter la carte réseau (code {code}).");
                     st.needs_elevation = true;
                 }
@@ -1109,7 +1099,6 @@ fn windows_raw_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
-                    st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!(
                         "Windows refuse la capture sans droits administrateur (code {code})."
                     );
@@ -1138,7 +1127,6 @@ fn windows_raw_interface_loop(
         if let Ok(mut st) = status.lock() {
             if st.mode != "npcap" {
                 st.mode = "rawSocket".into();
-                st.bind_address = "sockets bruts IPv4".into();
                 st.detail = "Capture active sans Npcap, en IPv4.".into();
                 st.needs_elevation = false;
             }
@@ -1195,7 +1183,6 @@ fn windows_raw_v6_interface_loop(
             if let Ok(mut st) = status.lock() {
                 if st.mode == "initializing" {
                     st.mode = "standby".into();
-                    st.bind_address = "sockets bruts IPv6".into();
                     st.detail = format!(
                         "Windows refuse la capture IPv6 sans droits administrateur (code {code})."
                     );
@@ -1226,7 +1213,6 @@ fn windows_raw_v6_interface_loop(
         if let Ok(mut st) = status.lock() {
             if st.mode != "npcap" && st.mode != "rawSocket" {
                 st.mode = "rawSocket".into();
-                st.bind_address = "sockets bruts IPv6".into();
                 st.detail = "Capture active sans Npcap, en IPv6.".into();
                 st.needs_elevation = false;
             }

@@ -309,48 +309,48 @@ test("normalizeSessionRecord unifies live session, rich archived session, and le
     liveSessionGatheringLog: [{ id: 1, uniqueName: "T5_WOOD", totalAmount: 12 }],
     liveSessionLootLog: [{ id: 2, uniqueName: "SILVER", quantity: 350 }],
     liveSessionTrades: [{ id: 3, player1Silver: 500, player2Silver: 0, salesTax: 0, itemCount: 1 }],
-    archivedSessions: [
-      {
-        id: "sess-rich",
-        label: "Session Soirée",
-        startedAtMs: 1000,
-        endedAtMs: 1801000,
-        durationSeconds: 1800,
-        mapNameFr: "Brumes",
-        fame: 90000,
-        famePerHour: 180000,
-        silver: 45000,
-        silverPerHour: 90000,
-        respecPoints: 1800,
-        might: 900,
-        favor: 450,
-        kills: 2,
-        deaths: 0,
-        zones: [{ clusterIndex: "0203", nameFr: "Willowsigh Marsh", durationSeconds: 1800 }],
-        gatheringTotals: { totalNodes: 2, totalResources: 8, ore: 8 },
-        gatheringLog: [{ id: 11, uniqueName: "T6_ORE", totalAmount: 8 }],
-      },
-      {
-        id: "sess-legacy",
-        label: "Ancienne",
-        startedAtMs: 1000,
-        endedAtMs: 2000,
-        durationSeconds: 600,
-        mapNameFr: "Thetford",
-        fame: 10000,
-        famePerHour: 60000,
-        silver: 2000,
-        silverPerHour: 12000,
-        respecPoints: 0,
-        might: 0,
-        favor: 0,
-        kills: 0,
-        deaths: 0,
-      },
-    ],
   };
+  const [richArchive, legacyArchive] = [
+    {
+      id: "sess-rich",
+      label: "Session Soirée",
+      startedAtMs: 1000,
+      endedAtMs: 1801000,
+      durationSeconds: 1800,
+      mapNameFr: "Brumes",
+      fame: 90000,
+      famePerHour: 180000,
+      silver: 45000,
+      silverPerHour: 90000,
+      respecPoints: 1800,
+      might: 900,
+      favor: 450,
+      kills: 2,
+      deaths: 0,
+      zones: [{ clusterIndex: "0203", nameFr: "Willowsigh Marsh", durationSeconds: 1800 }],
+      gatheringTotals: { totalNodes: 2, totalResources: 8, ore: 8 },
+      gatheringLog: [{ id: 11, uniqueName: "T6_ORE", totalAmount: 8 }],
+    },
+    {
+      id: "sess-legacy",
+      label: "Ancienne",
+      startedAtMs: 1000,
+      endedAtMs: 2000,
+      durationSeconds: 600,
+      mapNameFr: "Thetford",
+      fame: 10000,
+      famePerHour: 60000,
+      silver: 2000,
+      silverPerHour: 12000,
+      respecPoints: 0,
+      might: 0,
+      favor: 0,
+      kills: 0,
+      deaths: 0,
+    },
+  ];
 
-  const live = normalizeSessionRecord(sampleSnapshot, "live");
+  const live = normalizeSessionRecord(sampleSnapshot);
   assert.equal(live.isLive, true);
   assert.equal(live.zones.length, 1);
   assert.equal(live.combatPlayers.length, 1);
@@ -360,7 +360,7 @@ test("normalizeSessionRecord unifies live session, rich archived session, and le
   assert.equal(live.trades.length, 1);
   assert.equal(live.isLegacySummaryOnly, false);
 
-  const rich = normalizeSessionRecord(sampleSnapshot, "sess-rich");
+  const rich = normalizeSessionRecord(sampleSnapshot, richArchive);
   assert.equal(rich.isLive, false);
   assert.equal(rich.label, "Session Soirée");
   assert.equal(rich.respecPerHour, 3600);
@@ -368,7 +368,7 @@ test("normalizeSessionRecord unifies live session, rich archived session, and le
   assert.equal(rich.gatheringTotals.ore, 8);
   assert.equal(rich.isLegacySummaryOnly, false);
 
-  const legacy = normalizeSessionRecord(sampleSnapshot, "sess-legacy");
+  const legacy = normalizeSessionRecord(sampleSnapshot, legacyArchive);
   assert.equal(legacy.isLive, false);
   assert.equal(legacy.isLegacySummaryOnly, true);
   assert.equal(legacy.gatheringTotals.totalResources, 0);

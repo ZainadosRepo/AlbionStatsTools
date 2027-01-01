@@ -5,7 +5,7 @@ import { Button, Choice, Empty, Figures, IconButton, Panel, Select } from "./con
 import { confirmErase } from "./dialogs.js";
 import { ItemImage } from "./images.js";
 import { formatDuration, formatMeterClipboard, formatNumber, rankMeterPlayers } from "./meter.js";
-import { change, copyText, saveSettings, toast, ui, update } from "./store.js";
+import { change, copyText, pick, saveSettings, toast, ui, update } from "./store.js";
 import { SpellTable } from "./tables.js";
 
 const MODES = [
@@ -18,8 +18,7 @@ const MODES = [
 ];
 
 function fightOnDisplay(snapshot) {
-  const saved = snapshot.snapshots.find((s) => s.id === ui.fight);
-  if (saved) return { ...saved, saved: true };
+  if (ui.fight) return { ...ui.fight, saved: true };
   return {
     mapNameFr: snapshot.localPlayer.currentMapNameFr,
     combatSeconds: snapshot.combatSeconds,
@@ -41,14 +40,17 @@ async function resetMeter(hasData) {
     !hasData ||
     (await confirmErase("Remettre le compteur à zéro ?", "Les chiffres du combat en direct sont effacés. Enregistrez-le d'abord pour le garder.", "Remettre à zéro"));
   if (sure && (await change("reset_meter"))) {
-    update({ fight: "live" });
+    update({ fight: null });
     toast("Compteur remis à zéro.");
   }
 }
 
 async function deleteFight(fight) {
   const sure = await confirmErase("Supprimer ce combat ?", `« ${fight.label} » est supprimé de l'historique.`, "Supprimer");
-  if (sure && (await change("delete_snapshot", { id: fight.id }))) toast("Combat supprimé.");
+  if (sure && (await change("delete_snapshot", { id: fight.id }))) {
+    update({ fight: null });
+    toast("Combat supprimé.");
+  }
 }
 
 function MeterRow({ player, mode, selected }) {
@@ -95,7 +97,7 @@ export function Combat({ snapshot }) {
             label="Combat affiché"
             value=${fight.saved ? fight.id : "live"}
             options=${[["live", "Combat en direct"], ...snapshot.snapshots.map((s) => [s.id, s.label])]}
-            onPick=${(id) => update({ fight: id })}
+            onPick=${(id) => pick("fight", "get_snapshot", id)}
           />
           ${fight.saved && html`<${IconButton} icon="trash" title="Supprimer ce combat" kind="erase" onClick=${() => deleteFight(fight)} />`}`}
       >

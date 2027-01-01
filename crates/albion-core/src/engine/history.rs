@@ -164,6 +164,10 @@ impl AnalyzerEngine {
         Some(archived)
     }
 
+    pub fn archived_session(&self, id: &str) -> Option<&ArchivedSession> {
+        self.archived_sessions.iter().find(|s| s.id == id)
+    }
+
     pub fn delete_archived_session(&mut self, id: &str) -> bool {
         let before = self.archived_sessions.len();
         self.archived_sessions.retain(|s| s.id != id);

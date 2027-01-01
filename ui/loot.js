@@ -4,7 +4,7 @@ import { html } from "./vendor/preact.js";
 import { Button, Empty, Panel, plural } from "./controls.js";
 import { confirmErase } from "./dialogs.js";
 import { ItemImage } from "./images.js";
-import { call, change, copyText, toast } from "./store.js";
+import { call, change, toast } from "./store.js";
 import { LootTable } from "./tables.js";
 
 const SLOTS = {
@@ -20,9 +20,8 @@ const SLOTS = {
   food: "Repas",
 };
 
-async function copyCsv() {
-  const csv = await call("export_loot_csv");
-  if (csv) copyText(csv, "Butin copié au format CSV.");
+async function exportCsv() {
+  if (await call("export_loot_csv")) toast("Butin exporté.");
 }
 
 async function clear() {
@@ -54,7 +53,7 @@ export function Loot({ snapshot }) {
         title="Butin"
         note="${log.length} ${plural(log.length, "objet")}"
         actions=${html`
-          <${Button} icon="copy" label="Copier en CSV" disabled=${!log.length} onClick=${copyCsv} />
+          <${Button} icon="download" label="Exporter en CSV" disabled=${!log.length} onClick=${exportCsv} />
           <${Button} icon="trash" label="Vider" kind="erase" disabled=${!log.length} onClick=${clear} />`}
       >
         ${log.length ? html`<${LootTable} log=${log} />` : html`<${Empty}>Le butin ramassé par votre groupe s'ajoute ici.<//>`}

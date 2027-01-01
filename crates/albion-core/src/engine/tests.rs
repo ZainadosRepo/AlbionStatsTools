@@ -205,6 +205,17 @@ fn entries_saved_under_the_same_id_by_older_versions_are_told_apart() {
     let snap = restarted.snapshot(76_000);
     assert_eq!(snap.snapshots.len(), 3);
     assert_eq!(snap.archived_sessions.len(), 3);
+    for listed in &snap.snapshots {
+        let fight = restarted.meter_snapshot(&listed.id).unwrap();
+        assert_eq!(MeterSnapshotSummary::from(fight), *listed);
+        assert!(!fight.players.is_empty());
+    }
+    for listed in &snap.archived_sessions {
+        let session = restarted.archived_session(&listed.id).unwrap();
+        assert_eq!(ArchivedSessionSummary::from(session), *listed);
+        assert!(!session.combat_players.is_empty());
+    }
+    assert!(restarted.archived_session("sess-0").is_none());
     let loot_ids: HashSet<u64> = snap.loot_log.iter().map(|l| l.id).collect();
     assert_eq!(loot_ids.len(), snap.loot_log.len());
     assert!(restarted.delete_snapshot(&snap.snapshots[1].id));

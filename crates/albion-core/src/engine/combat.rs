@@ -279,6 +279,10 @@ impl AnalyzerEngine {
         Some(snap)
     }
 
+    pub fn meter_snapshot(&self, id: &str) -> Option<&MeterSnapshot> {
+        self.snapshots.iter().find(|s| s.id == id)
+    }
+
     pub fn delete_snapshot(&mut self, id: &str) -> bool {
         let before = self.snapshots.len();
         self.snapshots.retain(|s| s.id != id);

@@ -22,7 +22,7 @@ function Character({ player }) {
   if (!isKnown(player.username)) return null;
   const place = isKnown(player.currentMapNameFr) ? player.currentMapNameFr : null;
   return html`
-    <p class="character" data-tauri-drag-region="">
+    <p class="character">
       <strong>${player.username}</strong>
       ${player.guildName && html`<span class="muted minor">${player.guildName}</span>`}
       ${place && html`<span class="minor">${place}</span>`}
@@ -33,9 +33,9 @@ function Character({ player }) {
 export function TitleBar({ player, status }) {
   const { compactMode } = ui.settings;
   return html`
-    <header class="titlebar" data-tauri-drag-region="">
-      <h1 data-tauri-drag-region=""><${Icon} name="brand" />Albion Stats</h1>
-      <span class="status ${status.tone}" title=${status.advice} data-tauri-drag-region=""><span class="dot"></span>${status.label}</span>
+    <header class="titlebar" data-tauri-drag-region="deep">
+      <h1><${Icon} name="brand" />Albion Stats</h1>
+      <span class="status ${status.tone}" title=${status.advice}><span class="dot"></span>${status.label}</span>
       <${Character} player=${player} />
       <div class="window-buttons">
         <${IconButton} icon="settings" title="Réglages" kind="quiet" onClick=${openSettings} />

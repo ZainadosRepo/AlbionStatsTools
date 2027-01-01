@@ -60,6 +60,23 @@ pub struct MeterSnapshot {
     pub players: Vec<DamageMeterPlayer>,
 }
 
+/// A saved fight in the polled state; [`AnalyzerEngine::meter_snapshot`] has the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MeterSnapshotSummary {
+    pub id: String,
+    pub label: String,
+}
+
+impl From<&MeterSnapshot> for MeterSnapshotSummary {
+    fn from(s: &MeterSnapshot) -> Self {
+        Self {
+            id: s.id.clone(),
+            label: s.label.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FactionCitySummary {
@@ -321,7 +338,33 @@ pub struct ArchivedSession {
     pub trades: Vec<TradeLogEntry>,
 }
 
-/// Complete immutable snapshot returned to the UI on poll or command completion.
+/// An archive in the polled state; [`AnalyzerEngine::archived_session`] has the rest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedSessionSummary {
+    pub id: String,
+    pub label: String,
+    pub ended_at_ms: u64,
+    pub duration_seconds: f64,
+    pub fame: f64,
+    pub silver: f64,
+}
+
+impl From<&ArchivedSession> for ArchivedSessionSummary {
+    fn from(s: &ArchivedSession) -> Self {
+        Self {
+            id: s.id.clone(),
+            label: s.label.clone(),
+            ended_at_ms: s.ended_at_ms,
+            duration_seconds: s.duration_seconds,
+            fame: s.fame,
+            silver: s.silver,
+        }
+    }
+}
+
+/// What the UI asks for every second. Saved fights and archives are only listed: with their
+/// details, a full history weighed 8 MB each time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSnapshot {
@@ -339,9 +382,9 @@ pub struct AppSnapshot {
     pub total_party_heal: i64,
     pub total_party_taken: i64,
     pub meter_players: Vec<DamageMeterPlayer>,
-    pub snapshots: Vec<MeterSnapshot>,
+    pub snapshots: Vec<MeterSnapshotSummary>,
     pub session: SessionStats,
-    pub archived_sessions: Vec<ArchivedSession>,
+    pub archived_sessions: Vec<ArchivedSessionSummary>,
     pub dungeons: Vec<DungeonRun>,
     pub gathering_totals: GatheringTotals,
     pub gathering_log: Vec<GatheringEntry>,

@@ -469,9 +469,8 @@ const normalizeGatheringTotals = (raw) => ({
  * Normalizes either the live active session or a persisted ArchivedSession into
  * one uniform structure for the Session Inspector (Tab 2).
  */
-export const normalizeSessionRecord = (snapshot, selectedSessionId = "live") => {
+export const normalizeSessionRecord = (snapshot, archived = null) => {
   if (!snapshot) return null;
-  const archived = (snapshot.archivedSessions || []).find((a) => a.id === selectedSessionId);
   if (archived) {
     const durationSeconds = Math.max(1, Number(archived.durationSeconds) || 1);
     const hours = durationSeconds / 3600;
