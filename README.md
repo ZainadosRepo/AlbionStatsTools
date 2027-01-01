@@ -3,9 +3,9 @@
 [![Release](https://img.shields.io/github/v/release/ZainadosRepo/AlbionStatsTools)](https://github.com/ZainadosRepo/AlbionStatsTools/releases/latest)
 [![CI](https://github.com/ZainadosRepo/AlbionStatsTools/actions/workflows/ci.yml/badge.svg)](https://github.com/ZainadosRepo/AlbionStatsTools/actions/workflows/ci.yml)
 
-Application de bureau native en **Rust + Tauri 2** dédiée au suivi en temps réel des statistiques de combat, de session, de récolte, de donjons et d'économie pour **Albion Online**.
+Application de bureau (Rust et Tauri 2) qui suit vos statistiques dans Albion Online : combat, session, récolte, donjons, butin et rentabilité d'artisanat.
 
-L'application observe passivement les paquets réseau **Photon UDP** non chiffrés sur les ports `5055-5060` et `4530-4540` (via **Npcap** en priorité sous Windows, avec repli sur les sockets bruts multi-interfaces IPv4 `SIO_RCVALL` / IPv6 `IPPROTO_UDP`), décode les flux binaires **Protocol 16 & Protocol 18** à la volée, et met à disposition un compteur temps réel, un inspecteur de sessions complet ainsi qu'un calculateur économique relié à l'API publique **Albion Data Project**.
+Elle lit les paquets réseau que le jeu échange déjà avec ses serveurs, sans rien lui envoyer. Lisez [ce qu'elle lit et le risque](#ce-que-lapplication-lit-et-le-risque) avant de l'installer.
 
 ## Télécharger
 
@@ -22,6 +22,12 @@ Dernière version : **[Releases › Latest](https://github.com/ZainadosRepo/Albi
 2. L'installeur n'est pas signé : si Windows SmartScreen s'affiche, cliquer sur **Informations complémentaires**, puis **Exécuter quand même**.
 3. Suivre l'installeur ; Albion Stats apparaît dans le menu Démarrer.
 
+### Capture réseau sous Windows
+
+1. **Avec Npcap** (recommandé) : installez [Npcap](https://npcap.com/), la capture fonctionne alors sans exécuter l'application en administrateur. L'application ne charge Npcap que depuis le dossier système de Windows.
+2. **Sans Npcap** : **Activer Capture Admin**, dans la barre supérieure, relance toute l'application avec les droits administrateur pour écouter par sockets bruts. À réserver aux cas où Npcap ne peut pas être installé : un programme lancé en administrateur a tous les droits sur la machine.
+3. **Sans Npcap ni droits administrateur**, l'application reste en veille et ne capte rien.
+
 ### macOS
 
 1. Ouvrir le `.dmg` et glisser **Albion Stats** dans **Applications**.
@@ -29,34 +35,30 @@ Dernière version : **[Releases › Latest](https://github.com/ZainadosRepo/Albi
 
 ### Mettre à jour
 
-Au lancement, l'appli regarde sur GitHub si une version plus récente est publiée et propose de l'installer : **Installer** la télécharge, vérifie sa signature et redémarre l'appli ; **Plus tard** la reproposera au prochain lancement. Hors ligne, rien ne s'affiche. Les profils, sessions archivées et réglages sont conservés.
+Au lancement, l'appli regarde sur GitHub si une version plus récente est publiée et propose de l'installer : **Installer** la télécharge, vérifie sa signature et redémarre l'appli ; **Plus tard** la reproposera au prochain lancement. Hors ligne, rien ne s'affiche. Les sessions archivées et les réglages sont conservés.
 
 Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur le disque, l'appli l'affiche à l'écran (l'écriture de l'historique est retentée automatiquement). Un historique illisible au démarrage n'est jamais écrasé : il est renommé en `session_history.json.bad` et l'appli repart d'un historique vide.
 
----
+## Fonctionnalités
 
-## ✨ Fonctionnalités
+**Combat**
+- Dégâts, DPS, soins, HPS, soins en excès et dégâts subis, pour vous et votre groupe.
+- Détail par sort, et arme reconnue dès le premier sort lancé.
+- Combats enregistrés automatiquement en fin de combat, copie du classement pour le chat.
 
-- **⚔ Compteur de Combat (Damage / Heal / Overheal / Subis)**
-  - Calcul en temps réel des **Dégâts**, **DPS**, **Soins**, **HPS**, **Overheal (%)** et **Dégâts subis** pour l'ensemble du groupe.
-  - **Ventilation détaillée par sort** en français (icônes Albion avec cache persistant, nombre de ticks, dégâts, soins, overheal, part relative en %).
-  - **Inférence automatique de l'arme** dès le premier sort lancé (`spells.xml` / `items.xml` / `<craftingspelllist>`), même avant l'inspection complète de l'équipement d'un allié.
-  - **Snapshots de combat** et copie rapide en 1 clic dans le presse-papiers pour le chat de groupe (format compact ou détaillé).
-- **📈 Inspecteur de Sessions & Continuité inter-zones**
-  - Suivi unifié de la **Session en direct** et des **Sessions archivées** avec sous-vues dédiées : *Vue d'ensemble*, *Zones traversées*, *Récolte*, *Combat & Sorts*, *Donjons*, *Loot & Échanges* et *Factions*.
-  - Suivi des taux horaires (**Renommée/h**, **Silver/h**, **ReSpec/h**, **Puissance/h**, **Faveur/h**), taxes de guilde/zone, coûts de réparation, et continuité transparente du joueur via `Guid16` lors des changements de map/instance.
-  - Points et jetons de **Guerre de Factions** par cité royale (`Martlock`, `Lymhurst`, `Bridgewatch`, `Fort Sterling`, `Thetford`, `Caerleon`, `Brecilien`).
-- **🏰 Suivi des Donjons, Brumes (Mists), Hellgates & Corrompus**
-  - Détection automatique des entrées d'instances, chronomètre, renommée et argent par instance, coffres ouverts et feux follets en cage libérés.
-- **⛏ Journal de Récolte (Gathering)**
-  - Comptabilisation par filon (`Bois`, `Minerai`, `Fibre`, `Peau`, `Pierre`, `Poisson`) avec séparation du rendement de base, du **bonus de récolteur** et du **bonus Premium**, ainsi que l'estimation en Silver.
-- **🎒 Journal de Butin & Équipement du Groupe**
-  - Inspection des 10 emplacements d'équipement du joueur local et des membres de son groupe uniquement, avec estimation de la valeur du build.
-  - Journal de butin du joueur et du groupe (Silver décodé au format `FixPoint` et objets) avec fenêtre de **déduplication de 2 secondes** et export **CSV**.
-- **⚖ Marché, Courriers, Catalogue `ao-bin-dumps` & Calculateur d'Artisanat (RRR)**
-  - Synchronisation automatique ou manuelle du catalogue complet depuis **ao-bin-dumps** (`items.json`, `world.json`, `spells.xml`, `items.xml`).
-  - Calculateur de rendement de retour des ressources (`RRR = 1 - 1 / (1 + bonus / 100)`), frais de station par 100 points de nutrition, profit des journaux, taxes du marché (avec/sans Premium, vente directe ou ordre de vente) et marge nette par lot.
-  - Interrogation directe des serveurs **Albion Data Project** (`Europe`, `Amériques`, `Asie`) et détection des écarts d'arbitrage entre cités.
+**Session**
+- Renommée, silver, points de respécialisation, puissance et faveur, avec le taux horaire.
+- Zones traversées, factions, taxes, réparations, morts et éliminations.
+- Archives : les 30 dernières sessions restent consultables.
+
+**Donjons, récolte et butin**
+- Instances détectées à l'entrée : durée, renommée, silver, coffres et feux follets.
+- Récolte par ressource, avec le rendement de base, le bonus de récolteur et le bonus Premium.
+- Équipement du groupe et butin ramassé, avec export CSV.
+
+**Économie**
+- Prix du marché dans les villes et au marché noir, d'après [Albion Online Data Project](https://www.albion-online-data.com/).
+- Calculateur d'artisanat : retour de ressources, taxe de station, taxes du marché et marge. Les matériaux sont cotés d'après la recette ; un coût inconnu reste à saisir, il n'est jamais estimé.
 
 ## Ce que l'application lit, et le risque
 
@@ -67,32 +69,36 @@ Albion Stats **n'est ni approuvé ni soutenu par Sandbox Interactive**, l'édite
 - **Aucun overlay** : l'application reste dans sa propre fenêtre, jamais par-dessus le jeu.
 - **Cette machine seulement** : la carte réseau n'est pas placée en mode promiscuous, le trafic des autres appareils du réseau n'est pas capté.
 
----
+## Connexions et données gardées
 
-## 🚀 Développement & Vérification
+L'application contacte ces services, et eux seuls :
 
-### Prérequis
-- **Rust** (`stable`, édition 2021)
-- **Node.js** (18+ pour les tests unitaires de l'interface ES modules)
-- Sous Windows : **WebView2** (inclus par défaut sur Windows 10/11) et **Npcap** recommandé pour la capture sans élévation
+| Service | Quand | Ce qui est envoyé |
+| --- | --- | --- |
+| `github.com` | au lancement | demande de la dernière version |
+| `raw.githubusercontent.com` ([ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps)) | synchronisation du catalogue | demande des fichiers publics d'objets, de zones et de sorts |
+| `*.albion-online-data.com` | à la recherche de prix | les objets cotés, dont ceux de votre session si vous demandez sa valeur |
+| `render.albiononline.com` (éditeur du jeu) | à l'affichage | les icônes des objets et des sorts visibles à l'écran |
 
-### Commandes utiles
+Comme pour toute page web, ces services voient votre adresse IP. Aucune donnée de combat, de session ou de joueur ne leur est envoyée.
+
+Tout le reste est gardé en clair sur votre machine, dans `%APPDATA%\fr.zainadosrepo.albionstats` sous Windows et `~/Library/Application Support/fr.zainadosrepo.albionstats` sous macOS :
+
+- `session_history.json` : sessions archivées, combats, récoltes, donjons et butin. Il contient votre nom et ceux des membres de votre groupe, avec leur guilde. Un historique commencé avec la version 0.7.2 ou une plus ancienne peut aussi contenir le nom de joueurs hors du groupe : **Vider** le butin et supprimer les vieilles archives les efface.
+- `catalog_cache.json` : noms des objets, des sorts et des zones.
+- `settings.json` : vos réglages et vos objets suivis.
+
+## Développement
+
+- Rust stable
+- Node.js 18 ou plus récent, pour les tests de l'interface
+- Windows : WebView2, présent sur Windows 10 et 11
 
 ```bash
-# Formater et vérifier le code Rust
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-
-# Exécuter la suite de tests Rust (parseur Photon/Protocol16/Protocol18, moteur de combat, artisanat, persistance)
 cargo test --workspace --locked
-
-# Exécuter la suite de tests unitaires JavaScript (UI)
 node --test "tests/ui/*.test.js"
 ```
-
-### Capture réseau sous Windows
-1. **Méthode recommandée (Npcap)** : installez [Npcap](https://npcap.com/), la capture fonctionne alors sans exécuter l'application en administrateur. L'application ne charge Npcap que depuis le dossier système de Windows.
-2. **Sans Npcap** : **Activer Capture Admin**, dans la barre supérieure, relance toute l'application avec les droits administrateur pour écouter par sockets bruts. À réserver aux cas où Npcap ne peut pas être installé : un programme lancé en administrateur a tous les droits sur la machine.
-3. **Sans Npcap ni droits administrateur**, l'application reste en veille et ne capte rien.
 
 Les builds de développement (`cargo tauri dev`) ouvrent en plus un port local `127.0.0.1:50560` pour rejouer des paquets enregistrés. Les versions publiées ne l'ouvrent pas.
