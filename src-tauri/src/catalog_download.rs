@@ -56,6 +56,8 @@ fn client() -> Result<Client, String> {
         .connect_timeout(Duration::from_secs(15))
         // Between two pieces: a slow line is fine, a dead one is not.
         .read_timeout(Duration::from_secs(30))
+        // For one file, so that a trickle cannot keep the button busy for ever.
+        .timeout(Duration::from_secs(15 * 60))
         .build()
         .map_err(|e| e.to_string())
 }

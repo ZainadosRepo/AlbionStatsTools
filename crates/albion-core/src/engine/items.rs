@@ -356,15 +356,26 @@ impl AnalyzerEngine {
             String::from("timestamp_ms,looted_by,looted_from,unique_name,name_fr,quantity\n");
         for row in &self.loot_log {
             out.push_str(&format!(
-                "{},\"{}\",\"{}\",\"{}\",\"{}\",{}\n",
+                "{},{},{},{},{},{}\n",
                 row.timestamp_ms,
-                row.looted_by.replace('"', "\"\""),
-                row.looted_from.replace('"', "\"\""),
-                row.unique_name,
-                row.name_fr.replace('"', "\"\""),
+                csv_text(&row.looted_by),
+                csv_text(&row.looted_from),
+                csv_text(&row.unique_name),
+                csv_text(&row.name_fr),
                 row.quantity
             ));
         }
         out
     }
+}
+
+/// A quoted CSV cell. The names come from the network: one that starts like a formula gets an
+/// apostrophe, so that a spreadsheet shows it instead of running it.
+fn csv_text(value: &str) -> String {
+    let guard = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        "'"
+    } else {
+        ""
+    };
+    format!("\"{guard}{}\"", value.replace('"', "\"\""))
 }

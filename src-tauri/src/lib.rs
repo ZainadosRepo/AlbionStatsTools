@@ -264,8 +264,12 @@ async fn download_catalog(app: AppHandle) -> Result<(), String> {
     let state = app.state::<AppState>();
     let progress =
         || (state.catalog_download.lock()).map_err(|_| "verrou catalogue indisponible".to_string());
-    if progress()?.replace(0).is_some() {
-        return Err("Le catalogue est déjà en cours de téléchargement.".into());
+    {
+        let mut received = progress()?;
+        if received.is_some() {
+            return Err("Le catalogue est déjà en cours de téléchargement.".into());
+        }
+        *received = Some(0);
     }
     let downloaded = catalog_download::download(|size| {
         if let Ok(Some(received)) = progress().as_deref_mut() {

@@ -1875,3 +1875,25 @@ impl AnalyzerEngine {
         total_events
     }
 }
+
+#[test]
+fn exported_loot_is_never_read_as_a_formula() {
+    let mut engine = AnalyzerEngine::new(Catalog::from_json_str(EMBEDDED).unwrap(), 0);
+    engine.loot_log.push(LootLogEntry {
+        looted_by: "=1+1".into(),
+        looted_from: "@MOB_KEEPER".into(),
+        unique_name: "T4_\"BAG\"".into(),
+        name_fr: "Sac, \"grand\"".into(),
+        id: 1,
+        timestamp_ms: 0,
+        item_index: 1,
+        name_en: String::new(),
+        quantity: 1,
+        is_silver: false,
+    });
+    let csv = engine.export_loot_csv();
+    assert_eq!(
+        csv.lines().nth(1).unwrap(),
+        r#"0,"'=1+1","'@MOB_KEEPER","T4_""BAG""","Sac, ""grand""",1"#
+    );
+}

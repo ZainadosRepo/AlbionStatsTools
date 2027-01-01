@@ -977,7 +977,7 @@ impl Catalog {
                 }
                 pos = after_open + rel_close + close_pat.len();
             } else {
-                pos = after_open;
+                return Err(format!("balise <{tag_name}> jamais fermée"));
             }
         }
 
@@ -1017,7 +1017,7 @@ impl Catalog {
                 continue;
             }
             if !next_b.is_ascii_alphabetic() {
-                pos = lt + 2;
+                pos = lt + 1;
                 continue;
             }
 
@@ -1044,7 +1044,7 @@ impl Catalog {
                 } else if let Some(rel_close) = clean[after_open..].find("</shopcategories>") {
                     pos = after_open + rel_close + "</shopcategories>".len();
                 } else {
-                    pos = after_open;
+                    return Err("balise <shopcategories> jamais fermée".into());
                 }
                 continue;
             }
@@ -1075,8 +1075,7 @@ impl Catalog {
 
             let close_pat = format!("</{tag_name}>");
             let Some(rel_close) = clean[after_open..].find(&close_pat) else {
-                pos = after_open;
-                continue;
+                return Err(format!("balise <{tag_name}> jamais fermée"));
             };
             let body = &clean[after_open..after_open + rel_close];
             pos = after_open + rel_close + close_pat.len();
@@ -1155,7 +1154,7 @@ impl Catalog {
                         }
                         epos = after_e + rel_eclose + "</enchantment>".len();
                     } else {
-                        epos = after_e;
+                        break;
                     }
                 }
             }
@@ -1287,12 +1286,16 @@ fn is_generic_non_weapon_spell(name: &str) -> bool {
         || name.contains("DISMOUNT")
 }
 
+/// The game's own chains are far shorter: past this, a file is broken, and following it would
+/// overflow the stack.
+const MAX_CHAIN: usize = 64;
+
 fn resolve_csl_chain(
     uid: &str,
     map: &HashMap<String, RawCraftSpellList>,
     visited: &mut HashSet<String>,
 ) -> (String, Vec<String>) {
-    if !visited.insert(uid.to_string()) {
+    if visited.len() >= MAX_CHAIN || !visited.insert(uid.to_string()) {
         return (String::new(), Vec::new());
     }
     let Some(node) = map.get(uid) else {
@@ -1419,7 +1422,7 @@ fn extract_spell_trigger_refs(inner: &str) -> Vec<String> {
         }
         let next_b = bytes[lt + 1];
         if !next_b.is_ascii_alphabetic() {
-            pos = lt + 2;
+            pos = lt + 1;
             continue;
         }
         let mut name_end = lt + 1;
@@ -1567,7 +1570,7 @@ fn resolve_recipe_item_value(
         memo.insert(uid.to_string(), ex);
         return ex;
     }
-    if visiting.contains(uid) {
+    if visiting.len() >= MAX_CHAIN || visiting.contains(uid) {
         return 0.0;
     }
     let Some((amt, _focus, mats)) = raw_recipes.get(uid) else {
@@ -1814,6 +1817,47 @@ mod tests {
 
         let by_id = catalog.search_items("T8_BAG_INSIGHT", 5);
         assert_eq!(by_id[0].unique_name, "T8_BAG_INSIGHT");
+    }
+
+    #[test]
+    fn accents_after_an_angle_bracket_do_not_cut_a_character() {
+        let mut catalog = Catalog::from_json_str(EMBEDDED).unwrap();
+        let items = "<items><é></items>";
+        assert_eq!(catalog.merge_ao_bin_dumps_items_xml(items), Ok(0));
+        let spells = r#"<spells><activespell uniquename="X"><é/></activespell></spells>"#;
+        assert!(catalog.merge_ao_bin_dumps_spells_xml(spells).is_ok());
+    }
+
+    #[test]
+    fn a_very_long_chain_of_references_does_not_overflow_the_stack() {
+        let mut catalog = Catalog::from_json_str(EMBEDDED).unwrap();
+        let weapons: String = (0..5_000)
+            .map(|i| {
+                format!(
+                    r#"<weapon uniquename="W{i}"><craftingspelllist reference="W{}"/></weapon>"#,
+                    i + 1
+                )
+            })
+            .collect();
+        let recipes: String = (0..5_000)
+            .map(|i| {
+                format!(
+                    r#"<simpleitem uniquename="I{i}"><craftingrequirements><craftresource uniquename="I{}" count="1"/></craftingrequirements></simpleitem>"#,
+                    i + 1
+                )
+            })
+            .collect();
+        let xml = format!("<items>{weapons}{recipes}</items>");
+        assert_eq!(catalog.merge_ao_bin_dumps_items_xml(&xml), Ok(5_000));
+    }
+
+    #[test]
+    fn a_tag_left_open_refuses_the_file() {
+        let mut catalog = Catalog::from_json_str(EMBEDDED).unwrap();
+        let spells = format!("<spells>{}</spells>", "<activespell a>".repeat(200_000));
+        assert!(catalog.merge_ao_bin_dumps_spells_xml(&spells).is_err());
+        let items = format!("<items>{}</items>", "<simpleitem a>".repeat(200_000));
+        assert!(catalog.merge_ao_bin_dumps_items_xml(&items).is_err());
     }
 
     #[test]
