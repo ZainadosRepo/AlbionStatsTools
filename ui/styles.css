@@ -1,5 +1,5 @@
 :root {
-  /* Curated Warm-Obsidian & Brushed-Steel Surface Scale (HSL-tuned, zero purple) */
+  /* Surfaces */
   --bg-shell: #0d0f13;
   --bg-bar: #111419;
   --bg-panel: #14181e;
@@ -26,7 +26,7 @@
   --accent-soft: rgba(223, 176, 92, 0.12);
   --accent-border: rgba(223, 176, 92, 0.34);
 
-  /* Semantic Telemetry Palette (Desaturated, High-Legibility, Zero Violet) */
+  /* Meaning */
   --dmg: #e05c5c;
   --dmg-soft: rgba(224, 92, 92, 0.16);
   --heal: #3fbf86;
@@ -41,8 +41,8 @@
   --radius-sm: 6px;
   --radius-xs: 4px;
 
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --shadow-shell: 0 20px 48px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --shadow-dropdown: 0 14px 32px rgba(0, 0, 0, 0.62);

@@ -5,7 +5,6 @@ import {
   collectSessionPriceableItems,
   computeRecipeMaterialCosts,
   computeSessionMarketValue,
-  estimateCraftingDefaults,
   formatDuration,
   formatExactInt,
   formatMeterClipboard,
@@ -416,9 +415,7 @@ const renderHeader = () => {
   const lp = snap.localPlayer || {};
   const rawName = String(lp.username || "En attente…");
   const isStandby = rawName.startsWith("En attente");
-  const rawPkts = cap?.rawDatagramsSeen || 0;
-  const procPkts = snap.network?.packetsProcessed || 0;
-  const totalPkts = Math.max(rawPkts, procPkts);
+  const totalPkts = snap.network?.datagramsSeen || 0;
   const totalEvents = snap.network?.telemetryEventsProcessed || 0;
 
   const badge = el("capture-badge");
@@ -717,7 +714,7 @@ const renderSessionGatheringPanel = (rec) => {
       <div class="panel-header">
         <div class="panel-heading-group">
           <h2>Récolte de la session</h2>
-          <span class="sub-label">${formatExactInt(t.totalResources)} ressources (${t.totalNodes || 0} nœuds) • ~${formatExactInt(t.totalEstimatedSilver)} Silver estimés</span>
+          <span class="sub-label">${formatExactInt(t.totalResources)} ressources (${t.totalNodes || 0} nœuds)</span>
         </div>
         <span class="badge-subtle">${log.length} type${log.length > 1 ? "s" : ""}</span>
       </div>
@@ -743,7 +740,6 @@ const renderSessionGatheringPanel = (rec) => {
                 <th class="num-col col-optional">Récolteur</th>
                 <th class="num-col col-optional">Premium</th>
                 <th class="num-col">Total</th>
-                <th class="num-col">Estimation</th>
               </tr>
             </thead>
             <tbody>
@@ -762,7 +758,6 @@ const renderSessionGatheringPanel = (rec) => {
                   <td class="num-col mono col-optional">+${g.collectorBonus}</td>
                   <td class="num-col mono col-optional">+${g.premiumBonus}</td>
                   <td class="num-col mono"><strong>${g.totalAmount}</strong></td>
-                  <td class="num-col mono text-accent">${formatExactInt(g.estimatedSilver)} Silver</td>
                 </tr>
               `,
                 )
@@ -954,7 +949,6 @@ const renderSessionLootPanel = (rec) => {
                 <th class="col-optional">Source</th>
                 <th>Objet</th>
                 <th class="num-col">Qté</th>
-                <th class="num-col">Estimation</th>
               </tr>
             </thead>
             <tbody>
@@ -971,7 +965,6 @@ const renderSessionLootPanel = (rec) => {
                     </span>
                   </td>
                   <td class="num-col mono">×${formatExactInt(l.quantity)}</td>
-                  <td class="num-col mono text-accent">${formatExactInt(l.estimatedSilver)} Silver</td>
                 </tr>
               `,
                 )
@@ -1381,7 +1374,7 @@ const renderGatheringTab = (force = false) => {
   el("gat-hide").textContent = formatExactInt(t.hide);
   el("gat-rock").textContent = formatExactInt(t.rock);
   el("gat-fish").textContent = formatExactInt(t.fish);
-  el("gathering-summary-badge").textContent = `${formatExactInt(t.totalResources)} ressources (${t.totalNodes} nœuds) • ~${formatNumber(t.totalEstimatedSilver)} Silver`;
+  el("gathering-summary-badge").textContent = `${formatExactInt(t.totalResources)} ressources (${t.totalNodes} nœuds)`;
 
   const log = snap.gatheringLog || [];
   const renderKey = JSON.stringify(log);
@@ -1405,7 +1398,6 @@ const renderGatheringTab = (force = false) => {
           <th class="num-col col-optional">Récolteur</th>
           <th class="num-col col-optional">Premium</th>
           <th class="num-col">Total</th>
-          <th class="num-col">Estimation</th>
         </tr>
       </thead>
       <tbody>
@@ -1424,7 +1416,6 @@ const renderGatheringTab = (force = false) => {
             <td class="num-col mono col-optional">+${g.collectorBonus}</td>
             <td class="num-col mono col-optional">+${g.premiumBonus}</td>
             <td class="num-col mono"><strong>${g.totalAmount}</strong></td>
-            <td class="num-col mono text-accent">${formatExactInt(g.estimatedSilver)} Silver</td>
           </tr>
         `,
           )
@@ -1459,7 +1450,6 @@ const renderLootAndInspectTab = (force = false) => {
             <strong>${escapeHtml(p.name)}</strong>
             ${p.guildName ? `<span class="badge-subtle">[${escapeHtml(p.guildName)}]</span>` : ""}
           </div>
-          <span class="mono text-accent">~${formatNumber(p.estimatedLoadoutValue)} Silver</span>
         </div>
         <div class="slot-list">
           ${(p.slots || [])
@@ -1495,7 +1485,6 @@ const renderLootAndInspectTab = (force = false) => {
             <th class="col-optional">Source</th>
             <th>Objet</th>
             <th class="num-col">Qté</th>
-            <th class="num-col">Estimation</th>
           </tr>
         </thead>
         <tbody>
@@ -1512,7 +1501,6 @@ const renderLootAndInspectTab = (force = false) => {
                 </span>
               </td>
               <td class="num-col mono">×${formatExactInt(l.quantity)}</td>
-              <td class="num-col mono text-accent">${formatExactInt(l.estimatedSilver)} Silver</td>
             </tr>
           `,
             )
@@ -1602,45 +1590,6 @@ const renderCapturedMarketOrders = (force = false) => {
   hydrateLoadedImages(wrap);
 };
 
-const computeCraftingFallback = (input) => {
-  const qty = Math.max(1, Number(input.craftQuantity) || 1);
-  const bonus = Math.max(0, Number(input.productionBonusPercent) || 0);
-  const rrr = bonus > 0 ? 1 - 1 / (1 + bonus / 100) : 0;
-  let grossMat = 0;
-  let netMat = 0;
-  for (const mat of input.materials || []) {
-    const line = (Number(mat.quantityPerItem) || 0) * Math.max(0, Number(mat.unitPrice) || 0);
-    grossMat += line;
-    netMat += mat.isReturnable ? line * (1 - rrr) : line;
-  }
-  const itemValue = Math.max(0, Number(input.itemValue) || 0);
-  const feeRate = Math.max(0, Number(input.usageFeePer100Nutrition) || 0);
-  const stationFee = itemValue > 0 && feeRate > 0 ? itemValue * 0.1125 * (feeRate / 100) : 0;
-  const marketTaxRate = (input.isPremium ? 0.04 : 0.08) + (input.isSellOrder ? 0.025 : 0);
-  const sellUnit = Math.max(0, Number(input.sellUnitPrice) || 0);
-  const marketFee = sellUnit * marketTaxRate;
-  const totalCostPerItem = netMat + stationFee + marketFee;
-  const netRevenuePerItem = sellUnit + Math.max(0, Number(input.journalProfitPerItem) || 0);
-  const netProfitPerItem = netRevenuePerItem - totalCostPerItem;
-  return {
-    itemName: input.itemName,
-    craftQuantity: qty,
-    resourceReturnRate: rrr,
-    grossMaterialCostPerItem: grossMat,
-    netMaterialCostPerItem: netMat,
-    stationFeePerItem: stationFee,
-    marketTaxRate,
-    marketFeePerItem: marketFee,
-    totalCostPerItem,
-    netRevenuePerItem,
-    netProfitPerItem,
-    totalBatchCost: totalCostPerItem * qty,
-    totalBatchRevenue: netRevenuePerItem * qty,
-    totalBatchProfit: netProfitPerItem * qty,
-    marginPercent: totalCostPerItem > 0 ? (netProfitPerItem / totalCostPerItem) * 100 : 0,
-  };
-};
-
 const updateCraftingSimulation = async () => {
   const craftName = (el("craft-name")?.value || "").trim();
   const matRetVal = Math.max(0, Number(el("craft-mat-ret")?.value) || 0);
@@ -1648,7 +1597,6 @@ const updateCraftingSimulation = async () => {
   const sellVal = Math.max(0, Number(el("craft-sell")?.value) || 0);
   const itemVal = Math.max(0, Number(el("craft-item-val")?.value) || 0);
   const feeVal = Math.max(0, Number(el("craft-fee")?.value) || 0);
-  const journalVal = Math.max(0, Number(el("craft-journal")?.value) || 0);
   const qty = Math.max(1, Number(el("craft-qty")?.value) || 1);
   const bonusVal = Math.max(0, Number(el("craft-bonus")?.value) || 0);
 
@@ -1678,7 +1626,6 @@ const updateCraftingSimulation = async () => {
     usageFeePer100Nutrition: feeVal,
     isPremium: Boolean(el("craft-premium")?.checked),
     isSellOrder: Boolean(el("craft-sell-order")?.checked),
-    journalProfitPerItem: journalVal,
     materials: [
       {
         name: "Ressources principales",
@@ -1695,7 +1642,7 @@ const updateCraftingSimulation = async () => {
     ],
   };
 
-  const res = (await invokeCmd("calculate_crafting", { input })) || computeCraftingFallback(input);
+  const res = await invokeCmd("calculate_crafting", { input });
   if (!res) return;
 
   const isProfitable = res.totalBatchProfit >= 0;
@@ -1764,7 +1711,7 @@ const updateCraftingSimulation = async () => {
           <strong class="ledger-val mono">${formatExactInt(res.totalCostPerItem)} Silver</strong>
         </div>
         <div class="ledger-row ledger-revenue">
-          <span class="ledger-label">Recette vente + journal / u <small>(lot ×${res.craftQuantity} : ${formatExactInt(totalRevenue)} Silver)</small></span>
+          <span class="ledger-label">Recette vente / u <small>(lot ×${res.craftQuantity} : ${formatExactInt(totalRevenue)} Silver)</small></span>
           <strong class="ledger-val mono text-accent">${formatExactInt(res.netRevenuePerItem)} Silver</strong>
         </div>
       </div>
@@ -1852,12 +1799,7 @@ const fetchAlbionDataPrices = async (customItems = null, qtyByItem = null) => {
 
     if (isSession && banner) {
       const { total, pricedItems } = computeSessionMarketValue(summarized, qtyByItem);
-      const estimated =
-        (latestState?.snapshot?.lootLog || []).reduce(
-          (acc, l) => acc + (Number(l.estimatedSilver) || 0),
-          0,
-        ) + (latestState?.snapshot?.gatheringTotals?.totalEstimatedSilver || 0);
-      banner.innerHTML = `Valeur marché réelle de la session : <strong class="mono">${formatExactInt(total)} Silver</strong> • ${pricedItems}/${items.length} objet(s) cotés • estimation catalogue : <span class="mono">${formatExactInt(estimated)} Silver</span>`;
+      banner.innerHTML = `Valeur de la session aux prix Albion Data : <strong class="mono">${formatExactInt(total)} Silver</strong> • ${pricedItems}/${items.length} objet(s) cotés`;
       banner.hidden = false;
     }
 
@@ -2018,6 +1960,11 @@ const renderRecipeBreakdown = (recipe, evalRes = null) => {
   hydrateLoadedImages(box);
 };
 
+const clearMaterialCosts = () => {
+  el("craft-mat-ret").value = "";
+  el("craft-mat-art").value = "";
+};
+
 const loadAndPriceCraftingRecipe = async (ctx, showFeedbackToast = false) => {
   if (!ctx?.itemId) return;
   const seq = ++recipePriceSeq;
@@ -2036,12 +1983,9 @@ const loadAndPriceCraftingRecipe = async (ctx, showFeedbackToast = false) => {
   if (!recipe || !Array.isArray(recipe.ingredients) || recipe.ingredients.length === 0) {
     if (refreshBtn) refreshBtn.hidden = true;
     if (recipeBox) recipeBox.hidden = true;
-    const est = estimateCraftingDefaults(ctx.itemId, ctx.price, ctx.itemVal);
-    if (el("craft-mat-ret")) el("craft-mat-ret").value = String(est.returnableCost);
-    if (el("craft-mat-art")) el("craft-mat-art").value = String(est.artefactCost);
-    if (el("craft-journal")) el("craft-journal").value = String(est.journalProfit);
+    clearMaterialCosts();
     if (note) {
-      note.textContent = `Pré-rempli pour ${ctx.name} — aucune recette d'établi indexée, coûts estimés`;
+      note.textContent = `Pré-rempli pour ${ctx.name} — aucune recette connue, saisissez le coût des matériaux`;
       note.classList.add("is-highlighted");
     }
     await updateCraftingSimulation();
@@ -2059,8 +2003,6 @@ const loadAndPriceCraftingRecipe = async (ctx, showFeedbackToast = false) => {
   if (effectiveItemVal > 0 && el("craft-item-val")) {
     el("craft-item-val").value = String(effectiveItemVal);
   }
-  const est = estimateCraftingDefaults(ctx.itemId, ctx.price, effectiveItemVal);
-  if (el("craft-journal")) el("craft-journal").value = String(est.journalProfit);
 
   if (recipeBox) {
     recipeBox.innerHTML = `<div class="recipe-loading">Cotations matériaux Albion Data (${escapeHtml(settings.region)}) en cours pour <strong>${escapeHtml(ctx.name)}</strong>…</div>`;
@@ -2074,7 +2016,7 @@ const loadAndPriceCraftingRecipe = async (ctx, showFeedbackToast = false) => {
 
     const evalRes = computeRecipeMaterialCosts(recipe, matSummarized);
     if (el("craft-mat-ret")) el("craft-mat-ret").value = String(evalRes.returnablePerUnit);
-    if (el("craft-mat-art")) el("craft-mat-art").value = String(evalRes.artefactCost ?? evalRes.nonReturnablePerUnit);
+    if (el("craft-mat-art")) el("craft-mat-art").value = String(evalRes.nonReturnablePerUnit);
 
     renderRecipeBreakdown(recipe, evalRes);
 
@@ -2093,11 +2035,10 @@ const loadAndPriceCraftingRecipe = async (ctx, showFeedbackToast = false) => {
     }
   } catch (err) {
     if (seq !== recipePriceSeq) return;
-    if (el("craft-mat-ret")) el("craft-mat-ret").value = String(est.returnableCost);
-    if (el("craft-mat-art")) el("craft-mat-art").value = String(est.artefactCost);
+    clearMaterialCosts();
     renderRecipeBreakdown(recipe, null);
     if (note) {
-      note.textContent = `Recette items.xml chargée (${ctx.name}) — API matériaux hors-ligne (${err.message || err}), coûts estimés`;
+      note.textContent = `Recette items.xml chargée (${ctx.name}) — prix indisponibles (${err.message || err}), saisissez le coût des matériaux`;
       note.classList.add("is-highlighted");
     }
     await updateCraftingSimulation();
@@ -2277,7 +2218,7 @@ const computeStateSignature = (res) => {
   return [
     s.network?.packetsProcessed || 0,
     s.network?.telemetryEventsProcessed || 0,
-    c?.rawDatagramsSeen || 0,
+    s.network?.datagramsSeen || 0,
     c?.mode || "",
     c?.needsElevation ? 1 : 0,
     s.catalogItemCount || 0,
@@ -2346,7 +2287,6 @@ const initEvents = () => {
     });
   });
 
-  // Combat meter row selection delegation (avoids DOM rebuild listener churn)
   el("meter-rows")?.addEventListener("click", (ev) => {
     const row = ev.target.closest(".meter-row");
     if (!row) return;

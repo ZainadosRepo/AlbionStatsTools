@@ -24,7 +24,6 @@ pub struct CaptureStatus {
     pub mode: String,
     pub bind_address: String,
     pub detail: String,
-    pub raw_datagrams_seen: u64,
     pub needs_elevation: bool,
 }
 
@@ -35,7 +34,6 @@ impl Default for CaptureStatus {
             bind_address: "0.0.0.0:5056".into(),
             detail: "Initialisation de l'écoute passive Photon UDP (ports 5055-5060 / 4530-4540)…"
                 .into(),
-            raw_datagrams_seen: 0,
             needs_elevation: false,
         }
     }
@@ -438,7 +436,7 @@ pub fn start_background_capture(
 ) {
     // Any local program can write to this port: never open it in a shipped build.
     #[cfg(debug_assertions)]
-    start_replay_relay(Arc::clone(&engine), Arc::clone(&status));
+    start_replay_relay(Arc::clone(&engine));
 
     #[cfg(target_os = "windows")]
     {
@@ -469,7 +467,7 @@ pub fn start_background_capture(
 }
 
 #[cfg(debug_assertions)]
-fn start_replay_relay(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<CaptureStatus>>) {
+fn start_replay_relay(engine: Arc<Mutex<AnalyzerEngine>>) {
     std::thread::Builder::new()
         .name("photon-udp-relay".into())
         .spawn(move || {
@@ -480,9 +478,6 @@ fn start_replay_relay(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<Capt
             while let Ok((len, _peer)) = sock.recv_from(&mut buf) {
                 let slice = &buf[..len];
                 if albion_core::photon::looks_like_photon(slice) {
-                    if let Ok(mut st) = status.lock() {
-                        st.raw_datagrams_seen += 1;
-                    }
                     if let Ok(mut eng) = engine.lock() {
                         eng.ingest_udp_payload(slice, now_unix_ms());
                     }
@@ -550,9 +545,6 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
             if let Some(udp) =
                 extract_photon_udp_from_datalink(None, &frame, &mut ipv4_fragments, now_ms)
             {
-                if let Ok(mut st) = status.lock() {
-                    st.raw_datagrams_seen += 1;
-                }
                 if let Ok(mut eng) = engine.lock() {
                     eng.ingest_udp_payload(&udp.payload, now_ms);
                 }
@@ -816,11 +808,10 @@ fn start_npcap_capture(
                     let handle = SendPcapHandle(raw_handle);
                     let lib_clone = Arc::clone(&lib);
                     let eng_clone = Arc::clone(&engine);
-                    let st_clone = Arc::clone(&status);
                     if std::thread::Builder::new()
                         .name("photon-npcap-worker".into())
                         .spawn(move || {
-                            npcap_worker_loop(handle, lib_clone, eng_clone, st_clone);
+                            npcap_worker_loop(handle, lib_clone, eng_clone);
                         })
                         .is_ok()
                     {
@@ -856,7 +847,6 @@ fn npcap_worker_loop(
     handle: npcap::SendPcapHandle,
     lib: Arc<npcap::NpcapLib>,
     engine: Arc<Mutex<AnalyzerEngine>>,
-    status: Arc<Mutex<CaptureStatus>>,
 ) {
     use npcap::PcapPkthdr;
 
@@ -888,9 +878,6 @@ fn npcap_worker_loop(
         if let Some(udp) =
             extract_photon_udp_from_datalink(Some(datalink), frame, &mut ipv4_fragments, now_ms)
         {
-            if let Ok(mut st) = status.lock() {
-                st.raw_datagrams_seen += 1;
-            }
             if let Ok(mut eng) = engine.lock() {
                 eng.ingest_udp_payload(&udp.payload, now_ms);
             }
@@ -1177,18 +1164,12 @@ fn windows_raw_interface_loop(
             let now_ms = now_unix_ms();
             if let Some(udp) = extract_udp_from_ip_packet(packet) {
                 if is_photon_port(udp.src_port) || is_photon_port(udp.dst_port) {
-                    if let Ok(mut st) = status.lock() {
-                        st.raw_datagrams_seen += 1;
-                    }
                     if let Ok(mut eng) = engine.lock() {
                         eng.ingest_udp_payload(udp.payload, now_ms);
                     }
                 }
             } else if let Some(udp) = ipv4_fragments.try_reassemble_ipv4_udp(packet, now_ms) {
                 if matches_photon_dgram(&udp) {
-                    if let Ok(mut st) = status.lock() {
-                        st.raw_datagrams_seen += 1;
-                    }
                     if let Ok(mut eng) = engine.lock() {
                         eng.ingest_udp_payload(&udp.payload, now_ms);
                     }
@@ -1273,9 +1254,6 @@ fn windows_raw_v6_interface_loop(
                 .or_else(|| extract_udp_segment_for_photon(packet));
 
             if let Some(udp) = udp {
-                if let Ok(mut st) = status.lock() {
-                    st.raw_datagrams_seen += 1;
-                }
                 if let Ok(mut eng) = engine.lock() {
                     eng.ingest_udp_payload(udp.payload, now_unix_ms());
                 }

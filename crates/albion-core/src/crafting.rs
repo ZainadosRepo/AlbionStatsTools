@@ -31,7 +31,6 @@ pub struct CraftingSimulationInput {
     pub usage_fee_per_100_nutrition: f64,
     pub is_premium: bool,
     pub is_sell_order: bool,
-    pub journal_profit_per_item: f64,
     pub materials: Vec<CraftingMaterialLine>,
 }
 
@@ -100,8 +99,7 @@ pub fn simulate_crafting(input: &CraftingSimulationInput) -> CraftingSimulationR
     let market_fee = input.sell_unit_price.max(0.0) * market_tax_rate;
 
     let total_cost_per_item = net_mat + station_fee + market_fee;
-    let net_revenue_per_item =
-        input.sell_unit_price.max(0.0) + input.journal_profit_per_item.max(0.0);
+    let net_revenue_per_item = input.sell_unit_price.max(0.0);
     let net_profit_per_item = net_revenue_per_item - total_cost_per_item;
 
     let total_batch_cost = total_cost_per_item * qty;
@@ -158,7 +156,6 @@ mod tests {
             usage_fee_per_100_nutrition: 450.0,
             is_premium: true,
             is_sell_order: true,
-            journal_profit_per_item: 14_500.0,
             materials: vec![
                 CraftingMaterialLine {
                     name: "Barres d'acier T7.1".into(),

@@ -4,26 +4,28 @@ mod update;
 
 use albion_core::catalog::{Catalog, CraftingRecipe, ItemEntry};
 use albion_core::crafting::{simulate_crafting, CraftingSimulationInput, CraftingSimulationResult};
-use albion_core::engine::{
-    AnalyzerEngine, AppSnapshot, ArchivedSession, MeterSnapshot, PersistedHistory,
-};
+use albion_core::engine::{AnalyzerEngine, AppSnapshot, ArchivedSession, MeterSnapshot};
 use capture::{now_unix_ms, start_background_capture, CaptureStatus};
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
+use core::time::Duration;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::{AppHandle, Manager, WindowEvent};
 
 const CATALOG_JSON: &str = include_str!("../../data/catalog.json");
 const RECIPES_JSON: &str = include_str!("../../data/recipes.json");
-const LIVE_HISTORY_FLUSH_INTERVAL_MS: u64 = 10_000;
+/// Name of the history in the messages about failed writes.
+const HISTORY: &str = "historique";
+const HISTORY_FLUSH_INTERVAL: Duration = Duration::from_secs(10);
 
 struct AppState {
     engine: Arc<Mutex<AnalyzerEngine>>,
     capture_status: Arc<Mutex<CaptureStatus>>,
-    last_history_flush_ms: AtomicU64,
+    /// Held while the history is copied and written, so an older copy never lands after a newer one.
+    history_write: Mutex<()>,
     /// Set when the saved history is still on disk but could not be read: writing would erase it.
     history_locked: AtomicBool,
     /// Files that could not be read at startup.
@@ -42,33 +44,18 @@ struct FullStatusResponse {
     load_warnings: Vec<String>,
 }
 
-#[tauri::command]
-fn get_state(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatusResponse, String> {
-    let now = now_unix_ms();
-    let mut history_to_flush = None;
-    let snapshot = {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        let last_flush = state.last_history_flush_ms.load(Ordering::Relaxed);
-        if now.saturating_sub(last_flush) >= LIVE_HISTORY_FLUSH_INTERVAL_MS {
-            // A failed write is retried even if nothing changed since.
-            let retry = state
-                .storage_errors
-                .lock()
-                .is_ok_and(|errors| errors.contains_key("historique"));
-            if eng.take_dirty_history() || retry {
-                state.last_history_flush_ms.store(now, Ordering::Relaxed);
-                history_to_flush = Some(eng.export_history());
-            }
-        }
-        eng.snapshot(now)
-    };
+fn lock_engine<'a>(
+    state: &'a tauri::State<AppState>,
+) -> Result<MutexGuard<'a, AnalyzerEngine>, String> {
+    state
+        .engine
+        .lock()
+        .map_err(|_| "verrou moteur indisponible".to_string())
+}
 
-    if let Some(history) = history_to_flush {
-        persist_history(&app, &history);
-    }
+#[tauri::command(async)]
+fn get_state(state: tauri::State<AppState>) -> Result<FullStatusResponse, String> {
+    let snapshot = lock_engine(&state)?.snapshot(now_unix_ms());
 
     let capture = state
         .capture_status
@@ -94,234 +81,134 @@ fn get_state(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatus
     })
 }
 
-#[tauri::command]
-fn reset_meter(
-    app: AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<FullStatusResponse, String> {
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.reset_meter();
-    }
-    get_state(app, state)
+#[tauri::command(async)]
+fn reset_meter(state: tauri::State<AppState>) -> Result<FullStatusResponse, String> {
+    lock_engine(&state)?.reset_meter();
+    get_state(state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn reset_session(
     app: AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<FullStatusResponse, String> {
-    let now = now_unix_ms();
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.reset_session(now);
-        persist_history_best_effort(&app, &eng);
-    }
-    get_state(app, state)
+    lock_engine(&state)?.reset_session(now_unix_ms());
+    save_history(&app);
+    get_state(state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_dungeons(
     app: AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<FullStatusResponse, String> {
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.clear_dungeons();
-        persist_history_best_effort(&app, &eng);
-    }
-    get_state(app, state)
+    lock_engine(&state)?.clear_dungeons();
+    save_history(&app);
+    get_state(state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_gathering(
     app: AppHandle,
     state: tauri::State<AppState>,
 ) -> Result<FullStatusResponse, String> {
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.clear_gathering();
-        persist_history_best_effort(&app, &eng);
-    }
-    get_state(app, state)
+    lock_engine(&state)?.clear_gathering();
+    save_history(&app);
+    get_state(state)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_loot(app: AppHandle, state: tauri::State<AppState>) -> Result<FullStatusResponse, String> {
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.clear_loot();
-        persist_history_best_effort(&app, &eng);
-    }
-    get_state(app, state)
+    lock_engine(&state)?.clear_loot();
+    save_history(&app);
+    get_state(state)
 }
 
-#[tauri::command]
-fn clear_market_data(
-    app: AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<FullStatusResponse, String> {
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.clear_market_data();
-    }
-    get_state(app, state)
+#[tauri::command(async)]
+fn clear_market_data(state: tauri::State<AppState>) -> Result<FullStatusResponse, String> {
+    lock_engine(&state)?.clear_market_data();
+    get_state(state)
 }
 
-#[tauri::command]
-fn clear_all_data(
-    app: AppHandle,
-    state: tauri::State<AppState>,
-) -> Result<FullStatusResponse, String> {
-    let now = now_unix_ms();
-    {
-        let mut eng = state
-            .engine
-            .lock()
-            .map_err(|_| "verrou moteur indisponible".to_string())?;
-        eng.clear_all_history(now);
-        persist_history_best_effort(&app, &eng);
-    }
-    get_state(app, state)
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 fn take_snapshot(
     app: AppHandle,
     state: tauri::State<AppState>,
     label: Option<String>,
 ) -> Result<Option<MeterSnapshot>, String> {
-    let now = now_unix_ms();
-    let mut eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
-    let snap = eng.take_snapshot(label, now);
-    if snap.is_some() {
-        let _ = eng.take_dirty_history();
-        persist_history_best_effort(&app, &eng);
+    let saved = lock_engine(&state)?.take_snapshot(label, now_unix_ms());
+    if saved.is_some() {
+        save_history(&app);
     }
-    Ok(snap)
+    Ok(saved)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_snapshot(
     app: AppHandle,
     state: tauri::State<AppState>,
     id: String,
 ) -> Result<bool, String> {
-    let mut eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
-    let deleted = eng.delete_snapshot(&id);
+    let deleted = lock_engine(&state)?.delete_snapshot(&id);
     if deleted {
-        let _ = eng.take_dirty_history();
-        persist_history_best_effort(&app, &eng);
+        save_history(&app);
     }
     Ok(deleted)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn archive_session(
     app: AppHandle,
     state: tauri::State<AppState>,
     label: Option<String>,
 ) -> Result<Option<ArchivedSession>, String> {
-    let now = now_unix_ms();
-    let mut eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
-    let archived = eng.archive_session(label, now);
+    let archived = lock_engine(&state)?.archive_session(label, now_unix_ms());
     if archived.is_some() {
-        let _ = eng.take_dirty_history();
-        persist_history_best_effort(&app, &eng);
+        save_history(&app);
     }
     Ok(archived)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_archived_session(
     app: AppHandle,
     state: tauri::State<AppState>,
     id: String,
 ) -> Result<bool, String> {
-    let mut eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
-    let deleted = eng.delete_archived_session(&id);
+    let deleted = lock_engine(&state)?.delete_archived_session(&id);
     if deleted {
-        let _ = eng.take_dirty_history();
-        persist_history_best_effort(&app, &eng);
+        save_history(&app);
     }
     Ok(deleted)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn calculate_crafting(input: CraftingSimulationInput) -> CraftingSimulationResult {
     simulate_crafting(&input)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn get_crafting_recipe(
     state: tauri::State<AppState>,
     unique_name: String,
 ) -> Result<Option<CraftingRecipe>, String> {
-    let eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
+    let eng = lock_engine(&state)?;
     Ok(eng.catalog.recipe(&unique_name))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn export_loot_csv(state: tauri::State<AppState>) -> Result<String, String> {
-    let eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
+    let eng = lock_engine(&state)?;
     Ok(eng.export_loot_csv())
 }
 
-#[tauri::command]
-fn list_catalog_items(state: tauri::State<AppState>) -> Result<Vec<ItemEntry>, String> {
-    let eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
-    Ok(eng.catalog.all_items().into_iter().cloned().collect())
-}
-
-#[tauri::command]
+#[tauri::command(async)]
 fn search_catalog_items(
     state: tauri::State<AppState>,
     query: String,
     limit: Option<usize>,
 ) -> Result<Vec<ItemEntry>, String> {
-    let eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
+    let eng = lock_engine(&state)?;
     Ok(eng
         .catalog
         .search_items(&query, limit.unwrap_or(20))
@@ -330,7 +217,7 @@ fn search_catalog_items(
         .collect())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn import_ao_bin_dumps(
     app: AppHandle,
     state: tauri::State<AppState>,
@@ -339,10 +226,7 @@ fn import_ao_bin_dumps(
     spells_xml: Option<String>,
     items_xml: Option<String>,
 ) -> Result<usize, String> {
-    let mut eng = state
-        .engine
-        .lock()
-        .map_err(|_| "verrou moteur indisponible".to_string())?;
+    let mut eng = lock_engine(&state)?;
     let mut added = eng.catalog.merge_ao_bin_dumps_items(&json_text)?;
     if let Some(w_json) = world_json {
         if !w_json.trim().is_empty() {
@@ -367,8 +251,9 @@ fn import_ao_bin_dumps(
     Ok(added)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn relaunch_as_admin(app: AppHandle) -> Result<(), String> {
+    save_history(&app);
     capture::relaunch_as_admin()?;
     app.exit(0);
     Ok(())
@@ -391,21 +276,38 @@ fn catalog_cache_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     config_file_path(app, "catalog_cache.json")
 }
 
-fn persist_history_best_effort(app: &AppHandle, eng: &AnalyzerEngine) {
-    persist_history(app, &eng.export_history());
-}
-
 /// The only place that writes the history, so a file not read yet, or unreadable, is never overwritten.
-fn persist_history(app: &AppHandle, history: &PersistedHistory) {
-    if app
-        .state::<AppState>()
-        .history_locked
-        .load(Ordering::Relaxed)
-    {
+/// The engine is locked for the copy only: the capture goes on while the file is written.
+fn save_history(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let Ok(_writing) = state.history_write.lock() else {
+        return;
+    };
+    if state.history_locked.load(Ordering::Relaxed) {
         return;
     }
-    let written = history_path(app).and_then(|path| settings::save_data(&path, history));
-    record_write(app, "historique", written);
+    let history = {
+        let Ok(mut eng) = state.engine.lock() else {
+            return;
+        };
+        let _ = eng.take_dirty_history();
+        eng.export_history()
+    };
+    let written = history_path(app).and_then(|path| settings::save_data(&path, &history));
+    record_write(app, HISTORY, written);
+}
+
+/// Saves what the capture recorded on its own. A failed write is retried even if nothing changed.
+fn start_history_flush(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(HISTORY_FLUSH_INTERVAL);
+        let state = app.state::<AppState>();
+        let changed = (state.engine.lock()).is_ok_and(|mut eng| eng.take_dirty_history());
+        let failed = (state.storage_errors.lock()).is_ok_and(|errors| errors.contains_key(HISTORY));
+        if changed || failed {
+            save_history(&app);
+        }
+    });
 }
 
 fn add_load_warning(app: &AppHandle, warning: String) {
@@ -444,12 +346,12 @@ fn read_cached_catalog(path: &Path) -> Result<Option<Catalog>, String> {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn load_settings(app: AppHandle) -> Result<settings::LoadedSettings, String> {
     settings::load(&settings_path(&app)?)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_settings(app: AppHandle, settings: serde_json::Value) -> Result<(), String> {
     settings::save(&settings_path(&app)?, &settings)
 }
@@ -471,7 +373,7 @@ pub fn run() {
         .manage(AppState {
             engine,
             capture_status,
-            last_history_flush_ms: AtomicU64::new(now),
+            history_write: Mutex::new(()),
             history_locked: AtomicBool::new(true),
             load_warnings: Mutex::default(),
             storage_errors: Mutex::default(),
@@ -481,9 +383,8 @@ pub fn run() {
                 let app = window.app_handle();
                 if let Ok(mut eng) = app.state::<AppState>().engine.lock() {
                     let _ = eng.archive_session(None, now_unix_ms());
-                    let _ = eng.take_dirty_history();
-                    persist_history_best_effort(app, &eng);
                 }
+                save_history(app);
             }
             _ => {}
         })
@@ -535,13 +436,11 @@ pub fn run() {
                             format!("Historique illisible ({}) : {outcome}.", unreadable.reason),
                         );
                     }
-                    if eng.take_dirty_history() {
-                        persist_history_best_effort(handle, &eng);
-                    }
                     }
                 }
                 eng.refresh_catalog_bindings();
             }
+            start_history_flush(app.handle().clone());
             update::check_in_background(app.handle().clone());
             Ok(())
         })
@@ -553,7 +452,6 @@ pub fn run() {
             clear_gathering,
             clear_loot,
             clear_market_data,
-            clear_all_data,
             archive_session,
             delete_archived_session,
             take_snapshot,
@@ -561,7 +459,6 @@ pub fn run() {
             calculate_crafting,
             get_crafting_recipe,
             export_loot_csv,
-            list_catalog_items,
             search_catalog_items,
             import_ao_bin_dumps,
             relaunch_as_admin,

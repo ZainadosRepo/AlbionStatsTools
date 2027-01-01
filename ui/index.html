@@ -8,16 +8,9 @@
       content="Albion Stats — Compteur DPS/HPS temps réel, télémétrie de session, récolte, butin et calculateur de rendement d'artisanat pour Albion Online."
     />
     <title>Albion Stats</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <!-- Crisp inline vector icon sprite sheet (zero OS emoji dependency) -->
     <svg class="svg-sprite" aria-hidden="true">
       <defs>
         <symbol id="ico-brand" viewBox="0 0 24 24" fill="none">
@@ -253,7 +246,7 @@
         </div>
       </header>
 
-      <!-- Navigation Bar (Zero internal scrollbar, adapts cleanly down to 360px) -->
+      <!-- Navigation -->
       <nav id="main-nav" class="nav-bar-container" aria-label="Sections principales">
         <div class="nav-tabs" role="tablist">
           <button class="nav-tab active" data-tab="combat" type="button" title="Combat &amp; DPS">
@@ -618,7 +611,7 @@
               <div class="panel-header">
                 <div class="panel-heading-group">
                   <h2>Calculateur d'Artisanat (RRR) &amp; Coûts</h2>
-                  <span id="craft-prefill-note" class="sub-label">Simulation exacte des retours ressources, taxes station et marché</span>
+                  <span id="craft-prefill-note" class="sub-label">Retour de ressources, taxe de station et taxes du marché</span>
                 </div>
                 <button
                   id="btn-refresh-recipe-prices"
@@ -649,7 +642,7 @@
                   </label>
                 </div>
 
-                <div class="form-row form-row-3">
+                <div class="form-row form-row-2">
                   <label class="field">
                     <span class="field-title">Prix vente / u</span>
                     <div class="input-wrap has-suffix">
@@ -661,13 +654,6 @@
                     <span class="field-title" title="Valeur interne de l'objet servant à calculer la nutrition consommée à l'établi (ItemValue × 0,1125)">ItemValue (nutr.)</span>
                     <div class="input-wrap">
                       <input id="craft-item-val" type="number" min="0" step="10" placeholder="0" />
-                    </div>
-                  </label>
-                  <label class="field">
-                    <span class="field-title">Gain journal / u</span>
-                    <div class="input-wrap has-suffix">
-                      <input id="craft-journal" type="number" min="0" step="100" placeholder="0" />
-                      <span class="input-suffix currency-silver">Silver</span>
                     </div>
                   </label>
                 </div>

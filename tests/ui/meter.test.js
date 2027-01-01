@@ -10,7 +10,6 @@ import {
   collectSessionPriceableItems,
   computeRecipeMaterialCosts,
   computeSessionMarketValue,
-  estimateCraftingDefaults,
   formatDuration,
   formatExactInt,
   formatMeterClipboard,
@@ -177,18 +176,6 @@ test("buildAlbionSpellIconUrl, buildSpellUniqueNameStems, and buildAlbionSpellIc
   assert.deepEqual(buildAlbionSpellIconCandidates({ uniqueName: "AUTO_ATTACK", nameEn: "Auto Attack" }), []);
 });
 
-test("estimateCraftingDefaults separates artefact items from standard items", () => {
-  const artefact = estimateCraftingDefaults("T8_MAIN_NATURESTAFF_KEEPER@1", 1000000, 2560);
-  assert.equal(artefact.isArtefact, true);
-  assert.ok(artefact.artefactCost > 0);
-  assert.ok(artefact.returnableCost > 0);
-
-  const standard = estimateCraftingDefaults("T8_BAG", 200000, 2400);
-  assert.equal(standard.isArtefact, false);
-  assert.equal(standard.artefactCost, 0);
-  assert.ok(standard.returnableCost > 0);
-});
-
 test("computeRecipeMaterialCosts computes exact live returnable and artefact costs per crafted unit", () => {
   const bowRecipe = {
     itemUniqueName: "T8_2H_BOW_KEEPER@2",
@@ -296,7 +283,7 @@ test("normalizeSessionRecord unifies live session, rich archived session, and le
       factions: [{ city: "Thetford", coins: 120, rankPoints: 15, flagPoints: 0 }],
     },
     liveSessionZones: [{ clusterIndex: "0203", nameFr: "Willowsigh Marsh", durationSeconds: 300, gatheringResources: 12 }],
-    liveSessionCombatPlayers: [{ name: "Zainados", damage: 5000, spells: [] }],
+    liveSessionCombatPlayers: [{ name: "Ysolde", damage: 5000, spells: [] }],
     liveSessionDungeons: [],
     liveSessionGatheringTotals: { totalNodes: 4, totalResources: 12, wood: 12 },
     liveSessionGatheringLog: [{ id: 1, uniqueName: "T5_WOOD", totalAmount: 12 }],

@@ -4,13 +4,17 @@
 
 use crate::catalog::Catalog;
 use crate::events::{
-    decode_photon_message, encode_telemetry_event_to_photon, AlbionTelemetryEvent,
-    CharacterEquipment, CityFaction, EffectOrigin, EffectType, HealthTick,
+    decode_photon_message, AlbionTelemetryEvent, CharacterEquipment, CityFaction, HealthTick,
 };
-use crate::photon::{build_photon_fragmented_packets, build_photon_udp_packet, PhotonParser};
+#[cfg(test)]
+use crate::events::{encode_telemetry_event_to_photon, EffectOrigin, EffectType};
+use crate::photon::PhotonParser;
+#[cfg(test)]
+use crate::photon::{build_photon_fragmented_packets, build_photon_udp_packet};
 use crate::protocol16::{FixPoint, Guid16};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 
 const MAX_LOOT_LOG: usize = 250;
 const MAX_GATHERING_LOG: usize = 200;
@@ -154,7 +158,6 @@ pub struct GatheringEntry {
     pub collector_bonus: i32,
     pub premium_bonus: i32,
     pub total_amount: i32,
-    pub estimated_silver: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -162,7 +165,6 @@ pub struct GatheringEntry {
 pub struct GatheringTotals {
     pub total_nodes: u32,
     pub total_resources: i64,
-    pub total_estimated_silver: i64,
     pub wood: i64,
     pub ore: i64,
     pub fiber: i64,
@@ -184,7 +186,6 @@ pub struct LootLogEntry {
     pub name_en: String,
     pub quantity: i32,
     pub is_silver: bool,
-    pub estimated_silver: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -197,7 +198,6 @@ pub struct EquippedSlotView {
     pub name_en: String,
     pub tier: u8,
     pub enchantment: u8,
-    pub item_value: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -209,7 +209,6 @@ pub struct InspectedPlayer {
     pub guild_name: String,
     pub is_party_member: bool,
     pub is_self: bool,
-    pub estimated_loadout_value: i64,
     pub slots: Vec<EquippedSlotView>,
 }
 
@@ -270,6 +269,8 @@ pub struct LocalPlayerProfile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NetworkDiagnostics {
+    /// Datagrams received, readable or not: tells a silent network from a changed protocol.
+    pub datagrams_seen: u64,
     pub packets_processed: u64,
     pub commands_processed: u64,
     pub telemetry_events_processed: u64,
@@ -449,7 +450,20 @@ struct InternalEntity {
 struct DiscoveredItem {
     item_id: i32,
     quantity: i32,
-    estimated_market_value: i64,
+}
+
+fn renumber_duplicates<T, Id: Clone + Eq + Hash>(
+    entries: &mut [T],
+    id_of: impl Fn(&mut T) -> &mut Id,
+    mut next_id: impl FnMut() -> Id,
+) {
+    let mut seen = HashSet::new();
+    for entry in entries {
+        let id = id_of(entry);
+        if !seen.insert(id.clone()) {
+            *id = next_id();
+        }
+    }
 }
 
 /// Single-owner telemetry analyzer state machine.
@@ -462,6 +476,7 @@ pub struct AnalyzerEngine {
     combat_end_ms: Option<u64>,
     last_auto_snapshot_combat_ms: Option<u64>,
     dirty_history: bool,
+    datagrams_seen: u64,
     pub telemetry_events_processed: u64,
 
     local_player: LocalPlayerProfile,
@@ -539,6 +554,7 @@ impl AnalyzerEngine {
             combat_end_ms: None,
             last_auto_snapshot_combat_ms: None,
             dirty_history: false,
+            datagrams_seen: 0,
             telemetry_events_processed: 0,
             local_player: LocalPlayerProfile {
                 object_id: 0,
@@ -626,6 +642,7 @@ impl AnalyzerEngine {
     /// Parses a raw Photon UDP datagram payload and dispatches all decoded Albion events.
     pub fn ingest_udp_payload(&mut self, payload: &[u8], now_ms: u64) -> usize {
         self.last_now_ms = self.last_now_ms.max(now_ms);
+        self.datagrams_seen += 1;
         let messages = self.photon.parse_udp_payload(payload);
         let mut decoded_count = 0usize;
         for msg in &messages {
@@ -1232,17 +1249,10 @@ impl AnalyzerEngine {
                 object_id,
                 item_id,
                 quantity,
-                estimated_market_value,
                 ..
             } => {
-                self.discovered_items.insert(
-                    object_id,
-                    DiscoveredItem {
-                        item_id,
-                        quantity,
-                        estimated_market_value,
-                    },
-                );
+                self.discovered_items
+                    .insert(object_id, DiscoveredItem { item_id, quantity });
             }
             AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id,
@@ -2359,10 +2369,8 @@ impl AnalyzerEngine {
             .as_ref()
             .map(|i| i.name_en.clone())
             .unwrap_or_else(|| unique_name.clone());
-        let tier = item.as_ref().map(|i| i.tier).unwrap_or(6);
+        let tier = item.as_ref().map(|i| i.tier).unwrap_or(0);
         let enchantment = item.as_ref().map(|i| i.enchantment).unwrap_or(0);
-        let unit_val = item.as_ref().map(|i| i.item_value).unwrap_or(120) * 14;
-        let estimated_silver = (total as i64) * unit_val;
 
         let resource_kind = Self::classify_resource_kind(&unique_name);
         Self::add_gathering_kind_amount(&mut self.gathering_totals, resource_kind, total as i64);
@@ -2374,10 +2382,8 @@ impl AnalyzerEngine {
 
         self.gathering_totals.total_nodes += 1;
         self.gathering_totals.total_resources += total as i64;
-        self.gathering_totals.total_estimated_silver += estimated_silver;
         self.live_session_gathering_totals.total_nodes += 1;
         self.live_session_gathering_totals.total_resources += total as i64;
-        self.live_session_gathering_totals.total_estimated_silver += estimated_silver;
 
         if let Some(zone) = self.ensure_live_zone(now_ms) {
             zone.gathering_nodes += 1;
@@ -2399,7 +2405,6 @@ impl AnalyzerEngine {
             collector_bonus,
             premium_bonus,
             total_amount: total,
-            estimated_silver,
         };
         self.gathering_log.insert(0, entry.clone());
         if self.gathering_log.len() > MAX_GATHERING_LOG {
@@ -2423,7 +2428,6 @@ impl AnalyzerEngine {
         mut quantity: i32,
         now_ms: u64,
     ) {
-        let mut estimated_silver = 0i64;
         if !is_silver {
             if let Some(disc) = self.discovered_items.get(&object_id) {
                 if item_index <= 0 {
@@ -2432,7 +2436,6 @@ impl AnalyzerEngine {
                 if quantity <= 0 {
                     quantity = disc.quantity;
                 }
-                estimated_silver = disc.estimated_market_value;
             }
         }
 
@@ -2481,13 +2484,6 @@ impl AnalyzerEngine {
             item.map(|i| i.name_en.clone())
                 .unwrap_or_else(|| unique_name.clone())
         };
-        if estimated_silver <= 0 {
-            estimated_silver = if is_silver {
-                quantity.max(1) as i64
-            } else {
-                item.map(|i| i.item_value * 16).unwrap_or(1_000) * (quantity.max(1) as i64)
-            };
-        }
 
         let id = self.alloc_id();
         let entry = LootLogEntry {
@@ -2501,7 +2497,6 @@ impl AnalyzerEngine {
             name_en,
             quantity: quantity.max(1),
             is_silver,
-            estimated_silver,
         };
         self.loot_log.insert(0, entry.clone());
         if self.loot_log.len() > MAX_LOOT_LOG {
@@ -2641,12 +2636,6 @@ impl AnalyzerEngine {
                 if prev_kind != new_kind && amt > 0 {
                     Self::add_gathering_kind_amount(totals, &prev_kind, -amt);
                     Self::add_gathering_kind_amount(totals, new_kind, amt);
-                }
-                if g.unique_name.starts_with("ITEM_") && item.item_value > 0 && amt > 0 {
-                    let new_est = amt * (item.item_value * 14);
-                    totals.total_estimated_silver =
-                        (totals.total_estimated_silver + new_est - g.estimated_silver).max(0);
-                    g.estimated_silver = new_est;
                 }
                 g.unique_name = item.unique_name.clone();
                 g.name_fr = item.name_fr.clone();
@@ -2856,15 +2845,6 @@ impl AnalyzerEngine {
         self.live_session_trades.clear();
     }
 
-    /// Purges all session data, combat meter, snapshots, instances, and history.
-    pub fn clear_all_history(&mut self, now_ms: u64) {
-        self.reset_meter();
-        self.reset_session(now_ms);
-        self.snapshots.clear();
-        self.archived_sessions.clear();
-        self.dirty_history = true;
-    }
-
     /// Automatically archives a snapshot when exiting a meaningful fight (>= 500 output)
     /// if the current combat has not already been snapshotted.
     fn maybe_auto_snapshot_combat(&mut self, now_ms: u64) {
@@ -3064,6 +3044,7 @@ impl AnalyzerEngine {
                 d.is_active = false;
             }
         }
+        self.reserve_restored_ids(&mut history);
         self.snapshots = history.snapshots;
         self.archived_sessions = history.archived_sessions;
         self.dungeons = history.dungeons;
@@ -3072,21 +3053,51 @@ impl AnalyzerEngine {
         self.loot_log = history.loot_log;
     }
 
+    /// Continues numbering after the restored entries. Versions up to 0.7.2 restarted at 1 on every
+    /// launch: entries sharing an id are renumbered, or deleting one would delete them all.
+    fn reserve_restored_ids(&mut self, history: &mut PersistedHistory) {
+        let numbered = |id: &str| id.rsplit('-').next().and_then(|n| n.parse().ok());
+        let highest = (history.snapshots.iter().filter_map(|s| numbered(&s.id)))
+            .chain((history.archived_sessions.iter()).filter_map(|s| numbered(&s.id)))
+            .chain(history.dungeons.iter().map(|d| d.id))
+            .chain(history.gathering_log.iter().map(|g| g.id))
+            .chain(history.loot_log.iter().map(|l| l.id))
+            .max()
+            .unwrap_or(0);
+        self.next_seq_id = self.next_seq_id.max(highest.saturating_add(1));
+
+        renumber_duplicates(
+            &mut history.snapshots,
+            |s| &mut s.id,
+            || format!("snap-{}", self.alloc_id()),
+        );
+        renumber_duplicates(
+            &mut history.archived_sessions,
+            |s| &mut s.id,
+            || format!("sess-{}", self.alloc_id()),
+        );
+        renumber_duplicates(&mut history.dungeons, |d| &mut d.id, || self.alloc_id());
+        renumber_duplicates(
+            &mut history.gathering_log,
+            |g| &mut g.id,
+            || self.alloc_id(),
+        );
+        renumber_duplicates(&mut history.loot_log, |l| &mut l.id, || self.alloc_id());
+    }
+
     /// Exports the loot log as a RFC-4180 CSV string.
     pub fn export_loot_csv(&self) -> String {
-        let mut out = String::from(
-            "timestamp_ms,looted_by,looted_from,unique_name,name_fr,quantity,estimated_silver\n",
-        );
+        let mut out =
+            String::from("timestamp_ms,looted_by,looted_from,unique_name,name_fr,quantity\n");
         for row in &self.loot_log {
             out.push_str(&format!(
-                "{},\"{}\",\"{}\",\"{}\",\"{}\",{},{}\n",
+                "{},\"{}\",\"{}\",\"{}\",\"{}\",{}\n",
                 row.timestamp_ms,
                 row.looted_by.replace('"', "\"\""),
                 row.looted_from.replace('"', "\"\""),
                 row.unique_name,
                 row.name_fr.replace('"', "\"\""),
-                row.quantity,
-                row.estimated_silver
+                row.quantity
             ));
         }
         out
@@ -3363,14 +3374,11 @@ impl AnalyzerEngine {
                 ("food", ent.equipment.buff_food),
             ];
             let mut slots = Vec::new();
-            let mut estimated_loadout_value = 0i64;
             for (slot_name, item_idx) in slot_defs {
                 if item_idx <= 0 {
                     continue;
                 }
                 if let Some(meta) = self.catalog.item(item_idx) {
-                    let est = meta.item_value * 18;
-                    estimated_loadout_value += est;
                     slots.push(EquippedSlotView {
                         slot: slot_name.into(),
                         item_index: item_idx,
@@ -3379,7 +3387,6 @@ impl AnalyzerEngine {
                         name_en: meta.name_en.clone(),
                         tier: meta.tier,
                         enchantment: meta.enchantment,
-                        item_value: est,
                     });
                 } else {
                     slots.push(EquippedSlotView {
@@ -3390,7 +3397,6 @@ impl AnalyzerEngine {
                         name_en: format!("Item #{item_idx}"),
                         tier: 0,
                         enchantment: 0,
-                        item_value: 0,
                     });
                 }
             }
@@ -3401,7 +3407,6 @@ impl AnalyzerEngine {
                 guild_name: ent.guild_name.clone(),
                 is_party_member: ent.is_party,
                 is_self: ent.is_self,
-                estimated_loadout_value,
                 slots,
             });
         }
@@ -3439,6 +3444,7 @@ impl AnalyzerEngine {
             live_session_loot_log: self.live_session_loot_log.clone(),
             live_session_trades: self.live_session_trades.clone(),
             network: NetworkDiagnostics {
+                datagrams_seen: self.datagrams_seen,
                 packets_processed: self.photon.packets_processed,
                 commands_processed: self.photon.commands_processed,
                 telemetry_events_processed: self.telemetry_events_processed,
@@ -3447,10 +3453,13 @@ impl AnalyzerEngine {
             },
         }
     }
+}
 
-    /// Synthesizes a realistic sequence of wire-level Photon UDP datagrams (including CRC32 `0xCC`
-    /// verification and multi-fragment `SendFragment` packets) and feeds them through [`Self::ingest_udp_payload`].
-    pub fn run_wire_simulation_scenario(&mut self, base_ms: u64) -> usize {
+#[cfg(test)]
+impl AnalyzerEngine {
+    /// Encodes a fight, a dungeon, harvests and loot into Photon datagrams (CRC and fragments
+    /// included) and feeds them through [`Self::ingest_udp_payload`].
+    fn run_wire_simulation_scenario(&mut self, base_ms: u64) -> usize {
         let g_self = Guid16([0x10; 16]);
         let g_healer = Guid16([0x20; 16]);
         let g_bow = Guid16([0x30; 16]);
@@ -3828,7 +3837,6 @@ impl AnalyzerEngine {
                     object_id: 8001,
                     item_id: 1004, // Carving Sword T7.1
                     quantity: 1,
-                    estimated_market_value: 445_000,
                     quality_level: 3,
                 },
             ),
@@ -4077,6 +4085,54 @@ mod tests {
         let sess_id = restored.archived_sessions[0].id.clone();
         assert!(fresh.delete_archived_session(&sess_id));
         assert!(fresh.snapshot(50_000).archived_sessions.is_empty());
+    }
+
+    #[test]
+    fn entries_saved_under_the_same_id_by_older_versions_are_told_apart() {
+        let catalog = Catalog::from_json_str(EMBEDDED).unwrap();
+        let mut engine = AnalyzerEngine::new(catalog.clone(), 1_000);
+        engine.run_wire_simulation_scenario(1_000);
+        engine.take_snapshot(None, 20_000).unwrap();
+        engine.archive_session(None, 25_000).unwrap();
+        let mut history = engine.export_history();
+        history.snapshots.push(history.snapshots[0].clone());
+        let twin = history.archived_sessions[0].clone();
+        history.archived_sessions.push(twin);
+        history.loot_log.push(history.loot_log[0].clone());
+
+        let mut restarted = AnalyzerEngine::new(catalog, 50_000);
+        restarted.restore_history(history);
+        restarted.run_wire_simulation_scenario(50_000);
+        restarted.take_snapshot(None, 70_000).unwrap();
+        restarted.archive_session(None, 75_000).unwrap();
+
+        let snap = restarted.snapshot(76_000);
+        assert_eq!(snap.snapshots.len(), 3);
+        assert_eq!(snap.archived_sessions.len(), 3);
+        let loot_ids: HashSet<u64> = snap.loot_log.iter().map(|l| l.id).collect();
+        assert_eq!(loot_ids.len(), snap.loot_log.len());
+        assert!(restarted.delete_snapshot(&snap.snapshots[1].id));
+        assert!(restarted.delete_archived_session(&snap.archived_sessions[1].id));
+        let after = restarted.snapshot(77_000);
+        assert_eq!(after.snapshots.len(), 2);
+        assert_eq!(after.archived_sessions.len(), 2);
+    }
+
+    #[test]
+    fn reads_a_history_saved_with_the_former_price_estimates() {
+        let history: PersistedHistory = serde_json::from_str(
+            r#"{
+                "snapshots": [],
+                "gatheringTotals": {"totalNodes":1,"totalResources":4,"totalEstimatedSilver":9000,
+                    "wood":0,"ore":4,"fiber":0,"hide":0,"rock":0,"fish":0},
+                "lootLog": [{"id":1,"timestampMs":1,"lootedBy":"Aurelia","lootedFrom":"@MOB",
+                    "itemIndex":1003,"uniqueName":"T8_2H_DUALSWORD@2","nameFr":"Epées","nameEn":"Swords",
+                    "quantity":1,"isSilver":false,"estimatedSilver":16000}]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(history.gathering_totals.ore, 4);
+        assert_eq!(history.loot_log[0].quantity, 1);
     }
 
     #[test]
@@ -4525,11 +4581,11 @@ mod tests {
     }
 
     #[test]
-    fn purges_mock_and_session_data_and_infers_mid_session_character() {
+    fn clears_session_data_and_identifies_the_character_mid_session() {
         let catalog = Catalog::from_json_str(EMBEDDED).unwrap();
         let mut engine = AnalyzerEngine::new(catalog, 1_000);
 
-        // 1. Ingest simulation scenario (which generates Aurelia, dungeons, harvest, loot)
+        // 1. Play a scenario with a dungeon, harvests and loot
         engine.run_wire_simulation_scenario(1_000);
         let snap = engine.snapshot(2_000);
         assert!(!snap.dungeons.is_empty());
@@ -4549,8 +4605,8 @@ mod tests {
         engine.clear_loot();
         assert!(engine.snapshot(2_300).loot_log.is_empty());
 
-        // 3. Clear all history completely
-        engine.clear_all_history(3_000);
+        // 3. Reset the whole session
+        engine.reset_session(3_000);
         let snap_empty = engine.snapshot(3_100);
         assert_eq!(snap_empty.session.fame, 0.0);
         assert_eq!(snap_empty.session.silver, 0.0);
@@ -4811,7 +4867,7 @@ mod tests {
             AlbionTelemetryEvent::JoinResponse {
                 user_object_id: 101,
                 user_guid: my_guid,
-                username: "Zainados".into(),
+                username: "Ysolde".into(),
                 map_index: "0200".into(),
                 main_map_index: "0200".into(),
                 guild_name: "Instinct".into(),
@@ -4826,7 +4882,7 @@ mod tests {
             },
             1_100,
         );
-        // Placeholder `"PA"` spawn name must never overwrite real `"Zainados"`
+        // Placeholder `"PA"` spawn name must never overwrite real `"Ysolde"`
         engine.ingest_telemetry_event(
             AlbionTelemetryEvent::NewCharacter {
                 object_id: 101,
@@ -4840,7 +4896,7 @@ mod tests {
             },
             1_150,
         );
-        assert_eq!(engine.snapshot(1_160).local_player.username, "Zainados");
+        assert_eq!(engine.snapshot(1_160).local_player.username, "Ysolde");
 
         // Cluster transition clears non-party transient state and awaits new object_id
         engine.ingest_telemetry_event(
@@ -4880,10 +4936,10 @@ mod tests {
 
         assert_eq!(engine.local_player.object_id, 456);
         let snap1 = engine.snapshot(2_150);
-        assert_eq!(snap1.local_player.username, "Zainados");
+        assert_eq!(snap1.local_player.username, "Ysolde");
         assert_eq!(snap1.inspected_players.len(), 1);
         assert_eq!(snap1.inspected_players[0].object_id, 456);
-        assert_eq!(snap1.inspected_players[0].name, "Zainados");
+        assert_eq!(snap1.inspected_players[0].name, "Ysolde");
         assert!(snap1.inspected_players[0]
             .slots
             .iter()
@@ -5064,7 +5120,7 @@ mod tests {
             AlbionTelemetryEvent::PartyPlayerJoined {
                 party_object_id: 900,
                 user_guid: Guid16([0x21; 16]),
-                username: "Zainados".into(),
+                username: "Ysolde".into(),
             },
             1_050,
         );
@@ -5075,7 +5131,6 @@ mod tests {
                 object_id: 500,
                 item_id: 1003,
                 quantity: 1,
-                estimated_market_value: 250_000,
                 quality_level: 2,
             },
             1_100,
@@ -5084,7 +5139,7 @@ mod tests {
             AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 500,
                 looted_from_name: "@MOB".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: true,
                 item_index: 0,
                 quantity: 325,
@@ -5095,7 +5150,7 @@ mod tests {
             AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 501,
                 looted_from_name: "@MOB".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: true,
                 item_index: 0,
                 quantity: 358,
@@ -5107,7 +5162,7 @@ mod tests {
             AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 500,
                 looted_from_name: "@MOB".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: false,
                 item_index: 0,
                 quantity: 325,

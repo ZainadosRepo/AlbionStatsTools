@@ -761,7 +761,7 @@ impl Catalog {
                 if !same_uid {
                     self.items_by_unique.remove(&old_uid);
                     existing.spell_ids.clear();
-                    existing.item_value = (tier as i64) * 160 * (1 << enchantment);
+                    existing.item_value = 0;
                 }
                 existing.name_fr = name_fr;
                 existing.name_en = name_en;
@@ -780,7 +780,7 @@ impl Catalog {
                 slot,
                 tier,
                 enchantment,
-                item_value: (tier as i64) * 160 * (1 << enchantment),
+                item_value: 0,
                 spell_ids: Vec::new(),
             };
             self.items_by_unique.insert(item.unique_name.clone(), index);

@@ -260,7 +260,6 @@ pub enum AlbionTelemetryEvent {
         object_id: i64,
         item_id: i32,
         quantity: i32,
-        estimated_market_value: i64,
         quality_level: i16,
     },
     HarvestFinished {
@@ -509,14 +508,12 @@ fn decode_event_data(ev: &EventDataPayload) -> Option<AlbionTelemetryEvent> {
             let object_id = p.get_i64(0)?;
             let item_id = p.get_i32(1)?;
             let quantity = p.get_i32(2).unwrap_or(1);
-            let estimated_market_value = p.get_i64(4).unwrap_or(0);
             let quality_key = if p.get_str(6).is_some() { 7 } else { 6 };
             let quality_level = p.get_i16(quality_key).unwrap_or(1);
             Some(AlbionTelemetryEvent::NewDiscoveredItem {
                 object_id,
                 item_id,
                 quantity,
-                estimated_market_value,
                 quality_level,
             })
         }
@@ -901,13 +898,11 @@ pub fn encode_telemetry_event_to_photon(event: &AlbionTelemetryEvent) -> PhotonM
             object_id,
             item_id,
             quantity,
-            estimated_market_value,
             quality_level,
         } => {
             p.insert(0, Protocol16Value::Long(*object_id));
             p.insert(1, Protocol16Value::Integer(*item_id));
             p.insert(2, Protocol16Value::Integer(*quantity));
-            p.insert(4, Protocol16Value::Long(*estimated_market_value));
             p.insert(6, Protocol16Value::Short(*quality_level));
             p.insert(252, Protocol16Value::Short(EV_NEW_EQUIPMENT_ITEM));
             PhotonMessage::EventData(EventDataPayload {
@@ -1595,7 +1590,6 @@ mod tests {
                 object_id: 8888,
                 item_id: 1004,
                 quantity: 1,
-                estimated_market_value: 250_000,
                 quality_level: 4,
             })
         );
@@ -1659,7 +1653,7 @@ mod tests {
         let mut p_silver = ParameterTable::new();
         p_silver.insert(0, Protocol16Value::Long(5001));
         p_silver.insert(1, Protocol16Value::String("Chest".into()));
-        p_silver.insert(2, Protocol16Value::String("Zainados".into()));
+        p_silver.insert(2, Protocol16Value::String("Ysolde".into()));
         p_silver.insert(3, Protocol16Value::Boolean(true));
         p_silver.insert(4, Protocol16Value::Integer(0));
         p_silver.insert(5, Protocol16Value::Long(3_249_720));
@@ -1672,7 +1666,7 @@ mod tests {
             Some(AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 5001,
                 looted_from_name: "Chest".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: true,
                 item_index: 0,
                 quantity: 325,
@@ -1682,7 +1676,7 @@ mod tests {
         let mut p_silver_2 = ParameterTable::new();
         p_silver_2.insert(0, Protocol16Value::Long(5002));
         p_silver_2.insert(1, Protocol16Value::String("Mob".into()));
-        p_silver_2.insert(2, Protocol16Value::String("Zainados".into()));
+        p_silver_2.insert(2, Protocol16Value::String("Ysolde".into()));
         p_silver_2.insert(3, Protocol16Value::Boolean(true));
         p_silver_2.insert(4, Protocol16Value::Integer(0));
         p_silver_2.insert(5, Protocol16Value::Long(3_580_200));
@@ -1695,7 +1689,7 @@ mod tests {
             Some(AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 5002,
                 looted_from_name: "Mob".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: true,
                 item_index: 0,
                 quantity: 358,
@@ -1707,7 +1701,7 @@ mod tests {
             AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 6001,
                 looted_from_name: "Boss".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: true,
                 item_index: 0,
                 quantity: 325,
@@ -1715,7 +1709,7 @@ mod tests {
             AlbionTelemetryEvent::OtherGrabbedLoot {
                 object_id: 6002,
                 looted_from_name: "Boss".into(),
-                looted_by_name: "Zainados".into(),
+                looted_by_name: "Ysolde".into(),
                 is_silver: false,
                 item_index: 1004,
                 quantity: 3,

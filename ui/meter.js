@@ -322,53 +322,6 @@ export const buildAlbionSpellIconCandidates = (spell, size = 64) => {
   return [...new Set(urls)];
 };
 
-const ARTEFACT_MARKERS = [
-  "_HELL",
-  "_KEEPER",
-  "_MORGANA",
-  "_UNDEAD",
-  "_AVALON",
-  "_FEY",
-  "_CRYSTAL",
-  "_FW_",
-  "_INSIGHT",
-];
-
-export const estimateCraftingDefaults = (uniqueName, sellPrice = 0, itemValue = 0) => {
-  const clean = String(uniqueName ?? "").trim().toUpperCase();
-  const { tier } = parseItemTierAndEnchantment(clean);
-  const isArtefact = ARTEFACT_MARKERS.some((marker) => clean.includes(marker));
-  const refPrice = Math.max(0, Number(sellPrice) || (Number(itemValue) || 0) * 16);
-  const roundStep = (v) => (v >= 1000 ? Math.round(v / 100) * 100 : Math.round(v));
-
-  const returnableCost = isArtefact ? roundStep(refPrice * 0.52) : roundStep(refPrice * 0.76);
-  const artefactCost = isArtefact ? roundStep(refPrice * 0.24) : 0;
-
-  const nonJournalItem =
-    clean.includes("_POTION_") ||
-    clean.includes("_MEAL_") ||
-    clean.includes("_MOUNT_") ||
-    clean.includes("_WOOD") ||
-    clean.includes("_ORE") ||
-    clean.includes("_FIBER") ||
-    clean.includes("_HIDE") ||
-    clean.includes("_ROCK") ||
-    clean.includes("_FISH");
-
-  let journalProfit = 0;
-  if (!nonJournalItem && refPrice > 0) {
-    const t = tier || 6;
-    journalProfit = t >= 8 ? 22000 : t === 7 ? 12500 : t === 6 ? 5500 : 2000;
-  }
-
-  return {
-    isArtefact,
-    returnableCost,
-    artefactCost,
-    journalProfit,
-  };
-};
-
 /**
  * Evaluates exact per-crafted-unit returnable resource and non-returnable artefact costs
  * from a catalog `CraftingRecipe` and summarized Albion Data Project price rows.
@@ -495,7 +448,6 @@ export const getCityBadgeInfo = (cityName) => {
 const EMPTY_GATHERING_TOTALS = {
   totalNodes: 0,
   totalResources: 0,
-  totalEstimatedSilver: 0,
   wood: 0,
   ore: 0,
   fiber: 0,

@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://europe.albion-online-data.com https://west.albion-online-data.com https://east.albion-online-data.com https://raw.githubusercontent.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://render.albiononline.com"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://europe.albion-online-data.com https://west.albion-online-data.com https://east.albion-online-data.com https://raw.githubusercontent.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://render.albiononline.com"
     }
   },
   "bundle": {
