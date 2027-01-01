@@ -519,8 +519,10 @@ mod tests {
 
     #[test]
     fn a_corrupt_history_is_kept_after_a_restart() {
-        let dir =
-            std::env::temp_dir().join(format!("albion-stats-test-corrupt-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "albion-stats-test-corrupt-history-{}",
+            std::process::id()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("session_history.json");
 
