@@ -57,7 +57,7 @@ Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur 
 - Équipement du groupe et butin ramassé, avec export CSV.
 
 **Économie**
-- Prix du marché dans les villes et au marché noir, d'après [Albion Online Data Project](https://www.albion-online-data.com/).
+- Prix du marché dans les sept villes (Caerleon, les cités royales et Brecilien), d'après [Albion Online Data Project](https://www.albion-online-data.com/).
 - Calculateur d'artisanat : retour de ressources, taxe de station, taxes du marché et marge. Les matériaux sont cotés d'après la recette ; un coût inconnu reste à saisir, il n'est jamais estimé.
 
 ## Ce que l'application lit, et le risque
@@ -80,7 +80,7 @@ L'application contacte ces services, et eux seuls :
 | `*.albion-online-data.com` | à la recherche de prix | les objets cotés, dont ceux de votre session si vous demandez sa valeur |
 | `render.albiononline.com` (éditeur du jeu) | à l'affichage | les icônes des objets et des sorts visibles à l'écran |
 
-Comme pour toute page web, ces services voient votre adresse IP. Aucune donnée de combat, de session ou de joueur ne leur est envoyée.
+Comme pour toute page web, ces services voient votre adresse IP. Hormis les identifiants d'objets et de sorts indiqués dans le tableau, rien ne leur est envoyé : ni nom de joueur, ni chiffre de combat ou de session.
 
 Tout le reste est gardé en clair sur votre machine, dans `%APPDATA%\fr.zainadosrepo.albionstats` sous Windows et `~/Library/Application Support/fr.zainadosrepo.albionstats` sous macOS :
 
