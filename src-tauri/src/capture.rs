@@ -32,8 +32,7 @@ impl Default for CaptureStatus {
         Self {
             mode: "initializing".into(),
             bind_address: "0.0.0.0:5056".into(),
-            detail: "Initialisation de l'écoute passive Photon UDP (ports 5055-5060 / 4530-4540)…"
-                .into(),
+            detail: "Démarrage de la capture…".into(),
             needs_elevation: false,
         }
     }
@@ -460,7 +459,7 @@ pub fn start_background_capture(
         if let Ok(mut st) = status.lock() {
             st.mode = "standby".into();
             st.bind_address = String::new();
-            st.detail = "Capture non disponible sur ce système".into();
+            st.detail = "La capture n'existe que sous Windows et macOS.".into();
             st.needs_elevation = false;
         }
     }
@@ -495,7 +494,7 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
     if let Ok(mut st) = status.lock() {
         st.mode = "standby".into();
         st.bind_address = String::new();
-        st.detail = "Vérification de l'accès BPF…".into();
+        st.detail = "Vérification de l'accès au réseau…".into();
         st.needs_elevation = false;
     }
 
@@ -534,7 +533,7 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
             if let Ok(mut st) = status.lock() {
                 st.mode = "rawSocket".into();
                 st.bind_address = "any:5056".into();
-                st.detail = "Capture passive macOS BPF active (UDP 5055-5060/4530-4540)".into();
+                st.detail = "Capture active avec BPF.".into();
             }
         }
         if parse_tcpdump_hex_line(&line, &mut frame) {
@@ -557,7 +556,7 @@ fn macos_bpf_capture_loop(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
     if let Ok(mut st) = status.lock() {
         st.mode = "standby".into();
         st.bind_address = String::new();
-        st.detail = "Mode veille macOS : installez ChmodBPF pour la capture directe".into();
+        st.detail = "macOS refuse l'accès au réseau. Installez ChmodBPF, fourni avec Wireshark, puis relancez Albion Stats.".into();
     }
 }
 
@@ -755,9 +754,7 @@ fn start_npcap_capture(
             .to_string_lossy()
             .into_owned();
         if let Ok(mut st) = status.lock() {
-            st.detail = format!(
-                "Npcap détecté mais énumération impossible ({err_str}) — passage en mode raw socket"
-            );
+            st.detail = format!("Npcap ne répond pas ({err_str}) : essai sans lui.");
         }
         return false;
     }
@@ -831,9 +828,8 @@ fn start_npcap_capture(
         if let Ok(mut st) = status.lock() {
             st.mode = "npcap".into();
             st.bind_address = format!("{opened_count} carte(s) Npcap");
-            st.detail = format!(
-                "Capture matérielle Npcap NDIS active sur {opened_count} interface(s) (UDP 5055-5060/4530-4540)"
-            );
+            st.detail =
+                format!("Capture active avec Npcap, cartes réseau écoutées : {opened_count}.");
             st.needs_elevation = false;
         }
         true
@@ -906,7 +902,7 @@ fn windows_raw_supervisor(engine: Arc<Mutex<AnalyzerEngine>>, status: Arc<Mutex<
                     if st.mode != "npcap" {
                         st.mode = "standby".into();
                         st.bind_address = String::new();
-                        st.detail = "Aucune interface réseau active détectée".into();
+                        st.detail = "Aucune carte réseau connectée.".into();
                         st.needs_elevation = false;
                     }
                 }
@@ -1049,7 +1045,7 @@ fn windows_raw_interface_loop(
                     st.mode = "standby".into();
                     st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!(
-                        "Mode standard non-administrateur (code Winsock {code}) — installez Npcap ou cliquez sur « Activer Capture Admin »"
+                        "Windows refuse la capture sans droits administrateur (code {code})."
                     );
                     st.needs_elevation = true;
                 }
@@ -1076,7 +1072,7 @@ fn windows_raw_interface_loop(
                 if st.mode != "rawSocket" && st.mode != "npcap" {
                     st.mode = "standby".into();
                     st.bind_address = "sockets bruts IPv4".into();
-                    st.detail = format!("Bind raw socket refusé (code {code}) — mode veille actif");
+                    st.detail = format!("Windows refuse d'écouter la carte réseau (code {code}).");
                     st.needs_elevation = true;
                 }
             }
@@ -1115,7 +1111,7 @@ fn windows_raw_interface_loop(
                     st.mode = "standby".into();
                     st.bind_address = "sockets bruts IPv4".into();
                     st.detail = format!(
-                        "SIO_RCVALL requiert les droits Administrateur (code {code}) — cliquez sur « Activer Capture Admin » ou installez Npcap"
+                        "Windows refuse la capture sans droits administrateur (code {code})."
                     );
                     st.needs_elevation = true;
                 }
@@ -1143,8 +1139,7 @@ fn windows_raw_interface_loop(
             if st.mode != "npcap" {
                 st.mode = "rawSocket".into();
                 st.bind_address = "sockets bruts IPv4".into();
-                st.detail =
-                    "Capture par sockets bruts IPv4 active (UDP 5055-5060/4530-4540)".into();
+                st.detail = "Capture active sans Npcap, en IPv4.".into();
                 st.needs_elevation = false;
             }
         }
@@ -1202,7 +1197,7 @@ fn windows_raw_v6_interface_loop(
                     st.mode = "standby".into();
                     st.bind_address = "sockets bruts IPv6".into();
                     st.detail = format!(
-                        "Mode standard non-administrateur IPv6 (code Winsock {code}) — installez Npcap ou cliquez sur « Activer Capture Admin »"
+                        "Windows refuse la capture IPv6 sans droits administrateur (code {code})."
                     );
                     st.needs_elevation = true;
                 }
@@ -1232,8 +1227,7 @@ fn windows_raw_v6_interface_loop(
             if st.mode != "npcap" && st.mode != "rawSocket" {
                 st.mode = "rawSocket".into();
                 st.bind_address = "sockets bruts IPv6".into();
-                st.detail =
-                    "Capture par sockets bruts IPv6 active (UDP 5055-5060/4530-4540)".into();
+                st.detail = "Capture active sans Npcap, en IPv6.".into();
                 st.needs_elevation = false;
             }
         }

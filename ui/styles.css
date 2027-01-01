@@ -605,6 +605,10 @@ input[type="number"]::-webkit-inner-spin-button {
   color: var(--taken);
 }
 
+.columns.session .figures > div {
+  flex-basis: 110px;
+}
+
 .details {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
@@ -1213,6 +1217,9 @@ dialog::backdrop {
 
 .compact .character,
 .compact .spells,
+.compact .wide-only,
+.compact .ranking .panel-head,
+.compact .ranking .figures,
 .compact .notice p,
 .compact .tabs .label,
 .compact .actions .btn .icon + .label {
@@ -1229,6 +1236,18 @@ dialog::backdrop {
 
 .compact main {
   padding: 8px;
+}
+
+.compact .panel {
+  padding: 8px;
+}
+
+.compact .choice button {
+  padding: 0 7px;
+}
+
+.compact .toolbar + .columns {
+  margin-top: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

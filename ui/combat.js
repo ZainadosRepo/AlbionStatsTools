@@ -13,7 +13,7 @@ const MODES = [
   ["dps", "DPS"],
   ["heal", "Soins"],
   ["hps", "HPS"],
-  ["overheal", "Soins en excès"],
+  ["overheal", "En excès"],
   ["taken", "Subis"],
 ];
 
@@ -82,13 +82,14 @@ export function Combat({ snapshot }) {
       <${Choice} label="Classer par" options=${MODES} value=${meterMode} onPick=${(mode) => saveSettings({ meterMode: mode })} />
       <div class="actions">
         <${Button} icon="copy" label="Copier" title="Copier le classement pour le chat" disabled=${!ranked.length} onClick=${copy} />
-        <${Button} icon="camera" label="Enregistrer" title="Garder le combat en direct dans l'historique" disabled=${fight.saved || !ranked.length} onClick=${saveFight} />
-        <${Button} icon="reset" label="Remettre à zéro" kind="erase" title="Effacer les chiffres du combat en direct" disabled=${fight.saved} onClick=${() => resetMeter(ranked.length > 0)} />
+        <${Button} icon="camera" label="Enregistrer" kind="wide-only" title="Garder le combat en direct dans l'historique" disabled=${fight.saved || !ranked.length} onClick=${saveFight} />
+        <${Button} icon="reset" label="Remettre à zéro" kind="erase wide-only" title="Effacer les chiffres du combat en direct" disabled=${fight.saved} onClick=${() => resetMeter(ranked.length > 0)} />
       </div>
     </div>
     <div class="columns combat">
       <${Panel}
         title="Classement du groupe"
+        kind=${!fight.saved && "ranking"}
         actions=${html`
           <${Select}
             label="Combat affiché"

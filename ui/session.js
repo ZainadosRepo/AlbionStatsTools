@@ -1,6 +1,7 @@
 // Session tab: the session in progress and the archived ones, with their details.
 
 import { html } from "./vendor/preact.js";
+import { isKnown } from "./capture.js";
 import { Button, Empty, Figures, Icon, Live, Panel, Table, Tabs, classes, plural } from "./controls.js";
 import { confirmErase } from "./dialogs.js";
 import { ItemImage } from "./images.js";
@@ -202,7 +203,7 @@ export function Session({ snapshot }) {
   const player = snapshot.localPlayer;
   const archived = snapshot.archivedSessions;
   const when = rec.isLive
-    ? `Depuis ${formatDuration(rec.durationSeconds)}, zone actuelle : ${rec.mapNameFr}`
+    ? `Depuis ${formatDuration(rec.durationSeconds)}${isKnown(rec.mapNameFr) ? `, zone actuelle : ${rec.mapNameFr}` : ""}`
     : `Du ${date(rec.startedAtMs)} au ${date(rec.endedAtMs)} (${formatDuration(rec.durationSeconds)}), dernière zone : ${rec.mapNameFr}`;
   const details = [
     ["Renommée de zone", formatNumber(rec.zoneFame)],

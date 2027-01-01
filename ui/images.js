@@ -13,6 +13,7 @@ const SLOT_GLYPHS = {
   chest: "slot-armor",
   shoes: "slot-armor",
   cape: "slot-armor",
+  mount: "slot-mount",
   bag: "slot-bag",
   potion: "slot-potion",
   food: "slot-potion",

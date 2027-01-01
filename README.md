@@ -25,7 +25,7 @@ Dernière version : **[Releases › Latest](https://github.com/ZainadosRepo/Albi
 ### Capture réseau sous Windows
 
 1. **Avec Npcap** (recommandé) : installez [Npcap](https://npcap.com/), la capture fonctionne alors sans exécuter l'application en administrateur. L'application ne charge Npcap que depuis le dossier système de Windows.
-2. **Sans Npcap** : **Activer Capture Admin**, dans la barre supérieure, relance toute l'application avec les droits administrateur pour écouter par sockets bruts. À réserver aux cas où Npcap ne peut pas être installé : un programme lancé en administrateur a tous les droits sur la machine.
+2. **Sans Npcap** : **Relancer en administrateur**, affiché tant que la capture est arrêtée, relance toute l'application avec les droits administrateur pour écouter par sockets bruts. À réserver aux cas où Npcap ne peut pas être installé : un programme lancé en administrateur a tous les droits sur la machine.
 3. **Sans Npcap ni droits administrateur**, l'application reste en veille et ne capte rien.
 
 ### macOS
@@ -54,11 +54,13 @@ Si l'historique, le catalogue ou les réglages ne peuvent pas être écrits sur 
 **Donjons, récolte et butin**
 - Instances détectées à l'entrée : durée, renommée, silver, coffres et feux follets.
 - Récolte par ressource, avec le rendement de base, le bonus de récolteur et le bonus Premium.
-- Équipement du groupe et butin ramassé, avec export CSV.
+- Équipement du groupe et butin ramassé, à copier au format CSV.
 
 **Économie**
 - Prix du marché dans les sept villes (Caerleon, les cités royales et Brecilien), d'après [Albion Online Data Project](https://www.albion-online-data.com/).
-- Calculateur d'artisanat : retour de ressources, taxe de station, taxes du marché et marge. Les matériaux sont cotés d'après la recette ; un coût inconnu reste à saisir, il n'est jamais estimé.
+- Calculateur d'artisanat : retour de ressources, taxe de station, taxes du marché et marge. Les matériaux sont cotés d'après la recette ; un coût inconnu reste à saisir, et aucune marge ne s'affiche avant.
+
+L'application est livrée avec un catalogue réduit, d'une soixantaine d'objets. Pour nommer tous les objets, les sorts et les zones, téléchargez le catalogue complet (45 Mo) : un message le propose, et le bouton reste dans les **Réglages**. Rien n'est téléchargé sans votre accord.
 
 ## Ce que l'application lit, et le risque
 
@@ -76,7 +78,7 @@ L'application contacte ces services, et eux seuls :
 | Service | Quand | Ce qui est envoyé |
 | --- | --- | --- |
 | `github.com` | au lancement | demande de la dernière version |
-| `raw.githubusercontent.com` ([ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps)) | synchronisation du catalogue | demande des fichiers publics d'objets, de zones et de sorts |
+| `raw.githubusercontent.com` ([ao-bin-dumps](https://github.com/ao-data/ao-bin-dumps)) | quand vous téléchargez le catalogue | demande des fichiers publics d'objets, de zones et de sorts |
 | `*.albion-online-data.com` | à la recherche de prix | les objets cotés, dont ceux de votre session si vous demandez sa valeur |
 | `render.albiononline.com` (éditeur du jeu) | à l'affichage | les icônes des objets et des sorts visibles à l'écran |
 

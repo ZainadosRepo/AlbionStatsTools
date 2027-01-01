@@ -9,10 +9,10 @@ export const plural = (count, word) => `${word}${count > 1 ? "s" : ""}`;
 // Drawn from the sprite in index.html.
 export const Icon = ({ name }) => html`<svg class="icon" aria-hidden="true"><use href="#ico-${name}"></use></svg>`;
 
-// The label disappears in a narrow window; `aria-label` keeps the name.
+// The label disappears in a narrow window; `title` and `aria-label` keep the name.
 export function Button({ label, icon, kind, ...rest }) {
   return html`
-    <button type="button" class=${classes("btn", kind)} aria-label=${label} ...${rest}>
+    <button type="button" class=${classes("btn", kind)} title=${label} aria-label=${label} ...${rest}>
       ${icon && html`<${Icon} name=${icon} />`}
       ${label && html`<span class="label">${label}</span>`}
     </button>`;
